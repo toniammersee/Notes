@@ -59,7 +59,7 @@ class UiAreaTest : UiBase() {
     }
     @Test fun alleBereiche() { seed(); rule.runOnUiThread { repo.grades.save(GradeData(listOf(GradeSubject("Mathematik", listOf(12, 13, -1, -1), abi = true), GradeSubject("Englisch", listOf(9, 4, -1, -1))))); repo.putCard(Card(frontText = "Was ist die Ableitung von sin x?", backText = "cos x", subject = "s0")) }
         listOf("Noten" to "noten", "Karteikarten" to "karten", "Einstellungen" to "einstellungen").forEach { (t, n) -> rule.onAllNodesWithText(t)[0].performClick(); shot(n) }
-        rule.runOnUiThread { prefs.theme = 1 }; rule.onNodeWithText("Start").performClick(); shot("start-hell"); rule.onAllNodesWithText("Karteikarten")[0].performClick(); rule.onNodeWithText("1 Karte lernen").performClick(); idle(); rule.onNodeWithText("Umdrehen").performClick(); rule.onNodeWithText("Gewusst").performClick(); idle(); assertEquals(1, repo.cards[0].box); rule.onNodeWithText("Geschafft").assertExists() }
+        rule.runOnUiThread { prefs.theme = 1 }; rule.onNodeWithText("Start").performClick(); idle(); assertTrue(androidx.core.view.WindowCompat.getInsetsController(rule.activity.window, rule.activity.window.decorView).isAppearanceLightStatusBars); shot("start-hell"); rule.onAllNodesWithText("Karteikarten")[0].performClick(); rule.onNodeWithText("1 Karte lernen").performClick(); idle(); rule.onNodeWithText("Umdrehen").performClick(); rule.onNodeWithText("Gewusst").performClick(); idle(); assertEquals(1, repo.cards[0].box); rule.onNodeWithText("Geschafft").assertExists() }
 
 }
 

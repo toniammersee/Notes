@@ -19,10 +19,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import de.toniammersee.notes.ink.SPen
 import de.toniammersee.notes.ui.*
 import kotlinx.coroutines.delay
@@ -56,7 +58,9 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable fun Root(nav: Nav) {
-    val hub = App.it.hub
+    val hub = App.it.hub; val dark = C.dark; val act = LocalContext.current as? ComponentActivity
+    // Uhrzeit und Akku bleiben auch im hellen Design lesbar
+    LaunchedEffect(dark) { act?.window?.let { w -> WindowCompat.getInsetsController(w, w.decorView).run { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark } } }
     Box(Modifier.fillMaxSize().background(C.bg)) {
         BackHandler(nav.open.isEmpty() && nav.tab != Tab.START) { nav.tab = Tab.START }
         if (nav.open.isEmpty()) Shell(nav) else key(nav.open.first()) { Editor(nav) }
