@@ -1,0 +1,9 @@
+<resources>
+    <color name="icon_bg">#B7A1F7</color>
+    <color name="bg">#08070F</color>
+    <style name="Theme.Notes" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

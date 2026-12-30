@@ -1,0 +1,203 @@
+package de.toniammersee.notes.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.net.Uri
+import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import de.toniammersee.notes.App
+import de.toniammersee.notes.core.*
+import de.toniammersee.notes.data.*
+import de.toniammersee.notes.ink.*
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Zwischenablage für alle Hefte und die vorgemerkte Vorderseite einer Karteikarte */
+object Clip { var sel by mutableStateOf<Sel?>(null); var front by mutableStateOf<String?>(null) }
+
+class PaneState(val id: String, val st: EditorState) { var view: InkView? by mutableStateOf(null) }
+enum class Panel { PEN, INSERT, MORE, PAGES, AUDIO, PAPER, TABLE, FORMULA, GRAPH, CALC, NAME, SPLIT, COLOR, CARD, WIPE }
+class TextAt(val page: String, val x: Float, val y: Float, val t: TextBox?)
+
+@Composable fun Editor(nav: Nav) = BoxWithConstraints(Modifier.fillMaxSize().background(C.bg)) {
+    val wide = maxWidth >= 720.dp; val repo = App.it.repo; val hub = App.it.hub; val prefs = App.it.prefs; val c = C
+    val panes = remember { mutableStateMapOf<Int, PaneState>() }; var active by remember { mutableIntStateOf(0) }; var panel by remember { mutableStateOf<Panel?>(null) }; var text by remember { mutableStateOf<TextAt?>(null) }; var scan by remember { mutableStateOf<Bitmap?>(null) }; var ocr by remember { mutableStateOf<Pair<Sel, String>?>(null) }
+    val ids = nav.open.toList(); if (active >= ids.size) active = 0
+    // Schmal ist kein Platz für zwei Hefte: dann nur das zuletzt benutzte
+    val shown = if (wide) ids.indices.toList() else listOf(active)
+    val pane = panes[active]?.takeIf { it.id == ids.getOrNull(active) }; val st = pane?.st; val v = pane?.view; val book = repo.book(ids.getOrElse(active) { "" })
+    val close = { panes.values.forEach { it.st.save() }; Audio.stopPlay(); nav.open.clear() }
+    BackHandler { if (st?.sel != null) st.sel = null else close() }
+    LaunchedEffect(hub.pulled) { panes.values.forEach { it.st.reload() } }
+    DisposableEffect(Unit) { val f = { panes.values.forEach { it.st.save() } }; hub.flush += f; onDispose { f(); hub.flush -= f } }
+
+    val page = st?.pages?.getOrNull(v?.cur ?: 0)
+    fun insert(n: Insert) { val p = page ?: return; val s0 = Sel(p.id, n.strokes, n.texts); val o = v?.center() ?: return; prefs.tool = Tool.LASSO.name; st.add(s0.moved(Xf(0f, 0f, 0f, (o.y - s0.box.cy).coerceIn(-s0.box.t + 20, maxOf(0f, p.h - s0.box.b - 20))))) }
+    fun insert(b: Bitmap, part: Float = .6f) { val p = page ?: return; val o = v?.center() ?: return; nav.work("Bild wird eingefügt", { repo.place(b, p.h, part) }) { i -> prefs.tool = Tool.LASSO.name; st.add(Sel(p.id, images = listOf(i.copy(x = o.x - i.w / 2, y = (o.y - i.h / 2).coerceIn(0f, maxOf(0f, p.h - i.h)))))) } }
+    fun paste() { val s0 = Clip.sel ?: return; val p = page ?: return; val o = v?.center() ?: return; prefs.tool = Tool.LASSO.name; st.add(s0.moved(Xf(0f, 0f, o.x - s0.box.cx, o.y - s0.box.cy), p.id)) }
+    fun newPage(after: Int) { val s = st ?: return; val l = s.pages[after.coerceIn(s.pages.indices)]; s.addPages(after + 1, listOf(Page(paper = if (l.pdf != null) enumOr(prefs.paper, Paper.GRID) else l.paper))); v?.post { v.goTo(after + 1) } }
+
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { u -> if (u != null) nav.work("Bild wird geladen", { repo.bitmapOf(u) ?: throw Exception("Das Bild lässt sich nicht lesen.") }) { insert(it) } }
+    val pdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) nav.work("PDF wird importiert", { repo.pdfPages(u) }) { l -> val at = (v?.cur ?: 0) + 1; st?.addPages(at, l); v?.post { v.goTo(at) } } }
+    var shot by remember { mutableStateOf<Uri?>(null) }
+    val cam = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> val u = shot; if (ok && u != null) nav.work("Foto wird geladen", { repo.bitmapOf(u) ?: throw Exception("Das Foto lässt sich nicht lesen.") }) { scan = it } }
+    fun record() { val b = book ?: return; runCatching { Audio.record(App.it, File(repo.audioDir, b.id)) }.onFailure { hub.toast = it.message!! }; panel = null }
+    val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) record() else hub.toast = "Ohne Mikrofon-Erlaubnis geht keine Aufnahme. Du kannst sie in den Android-Einstellungen geben." }
+
+    val tools: @Composable () -> Unit = {
+        listOf(Triple(Tool.PEN, I.pen, "Stift"), Triple(Tool.MARKER, I.marker, "Marker"), Triple(Tool.ERASER, I.eraser, "Radierer"), Triple(Tool.LASSO, I.lasso, "Auswählen"), Triple(Tool.SHAPE, I.shape, "Formen"), Triple(Tool.TEXT, I.text, "Text"), Triple(Tool.LASER, I.laser, "Laserpointer")).forEach { (t, i, n) ->
+            IBtn(i, n, prefs.tool == t.name) { if (prefs.tool == t.name && t in listOf(Tool.PEN, Tool.MARKER, Tool.SHAPE)) panel = Panel.PEN else { prefs.tool = t.name; if (t != Tool.LASSO) st?.sel = null } } }
+        if (!prefs.penOnly) IBtn(I.hand, "Blättern", prefs.tool == Tool.HAND.name) { prefs.tool = Tool.HAND.name }
+    }
+    Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
+        Row(Modifier.fillMaxWidth().background(C.surface).padding(horizontal = 6.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            IBtn(I.back, "Zurück", f = { close() })
+            Column(Modifier.weight(1f).clip(R12).clickable { panel = Panel.NAME }.padding(horizontal = 8.dp, vertical = 4.dp)) { Tx(book?.title ?: "", T.strong, lines = 1); Tx(if (st == null) "" else "Seite ${(v?.cur ?: 0) + 1} von ${st.pages.size}", T.small, C.muted, lines = 1) }
+            if (wide) { tools(); Spacer(Modifier.weight(.12f)); IBtn(I.ruler, "Geodreieck", v?.rulerOn == true) { v?.toggleRuler() }; IBtn(I.plus, "Einfügen") { panel = Panel.INSERT }; Spacer(Modifier.weight(.12f)) }
+            if (Audio.recording != null) RecChip { Audio.stopRecord(App.it); hub.toast = "Aufnahme gespeichert" }
+            IBtn(I.undo, "Rückgängig", on = (st?.undoN ?: 0) > 0) { st?.undo() }; IBtn(I.redo, "Wiederholen", on = (st?.redoN ?: 0) > 0) { st?.redo() }
+            if (wide && Audio.recording == null) IBtn(I.mic, "Aufnahmen") { panel = Panel.AUDIO }
+            if (wide) IBtn(I.split, "Zweites Heft daneben", ids.size > 1) { if (ids.size > 1) { panes[1 - active]?.st?.save(); nav.open.removeAt(1 - active); panes.clear(); active = 0 } else panel = Panel.SPLIT }
+            IBtn(I.pages, "Seitenübersicht") { panel = Panel.PAGES }; IBtn(I.more, "Mehr") { panel = Panel.MORE }
+        }
+        if (wide) Strip(st, prefs, { panel = it }, ::paste) { ocr = it }
+        Row(Modifier.weight(1f).fillMaxWidth()) {
+            shown.forEach { k -> val id = ids.getOrNull(k) ?: return@forEach
+                if (k == 1 && shown.size > 1) Box(Modifier.width(3.dp).fillMaxHeight().background(C.line))
+                key(id, k) { Box(Modifier.weight(1f).fillMaxHeight()) {
+                    var ps by remember { mutableStateOf<PaneState?>(null) }
+                    LaunchedEffect(Unit) {
+                        // Dasselbe Heft zweimal offen: beide Ansichten teilen sich einen Stand
+                        val s = panes.values.firstOrNull { it.id == id }?.st ?: withContext(Dispatchers.IO) { repo.book(id)?.pages?.mapNotNull { repo.page(it) }.orEmpty() }.let { l -> EditorState(repo, id, l.ifEmpty { listOf(Page(paper = repo.book(id)?.paper ?: Paper.GRID)) }) }
+                        ps = PaneState(id, s).also { panes[k] = it }
+                    }
+                    ps?.let { q -> Pane(q, nav, { active = k }, { text = it }, { newPage(q.st.pages.size - 1) }) }
+                    if (shown.size > 1 && active == k) Box(Modifier.fillMaxWidth().height(3.dp).background(C.accent))
+                } } }
+        }
+        if (Audio.playing != null) PlayBar()
+        if (!wide) { Strip(st, prefs, { panel = it }, ::paste) { ocr = it }
+            Row(Modifier.fillMaxWidth().background(C.surface).horizontalScroll(rememberScrollState()).padding(6.dp), Arrangement.Center) { tools(); IBtn(I.ruler, "Geodreieck", v?.rulerOn == true) { v?.toggleRuler() }; IBtn(I.plus, "Einfügen") { panel = Panel.INSERT }; if (Audio.recording == null) IBtn(I.mic, "Aufnahmen") { panel = Panel.AUDIO } } }
+    }
+
+    val done = { panel = null }
+    if (st != null && page != null && book != null) when (panel) {
+        Panel.PEN -> PenSheet(prefs, done); Panel.COLOR -> ColorSheet(st.sel?.strokes?.firstOrNull()?.color ?: prefs.penColor, done) { if (st.sel != null) st.recolor(it) else setColor(prefs, it) }
+        Panel.INSERT -> Sheet("Einfügen", done, 420.dp) { Column {
+            Item(I.camera, "Tafelbild oder Blatt scannen", "Schneidet zu und entfernt Schatten") { done(); val u = FileProvider.getUriForFile(App.it, App.it.packageName + ".files", File(shareDir(), "foto.jpg")); shot = u; runCatching { cam.launch(u) }.onFailure { hub.toast = "Keine Kamera-App gefunden." } }
+            Item(I.image, "Bild") { done(); pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }; Item(I.pdf, "PDF-Seiten", "Kommen hinter diese Seite") { done(); pdf.launch(arrayOf("application/pdf")) }
+            if (Clip.sel != null) Item(I.copy, "Kopiertes einfügen") { done(); paste() }
+            Item(I.table, "Tabelle") { panel = Panel.TABLE }; Item(I.formula, "Formel") { panel = Panel.FORMULA }; Item(I.graph, "Funktionsgraph", "Mit Nullstellen, Extrem- und Wendepunkten") { panel = Panel.GRAPH }; Item(I.calc, "Taschenrechner") { panel = Panel.CALC }
+        } }
+        Panel.MORE -> Sheet("Seite ${(v?.cur ?: 0) + 1}", done, 420.dp) { Column {
+            Item(I.plus, "Neue Seite dahinter") { done(); newPage(v?.cur ?: 0) }; if (page.pdf == null) Item(I.book, "Papier ändern") { panel = Panel.PAPER }
+            Item(if (page.mark) I.markOn else I.mark, if (page.mark) "Lesezeichen entfernen" else "Lesezeichen setzen") { done(); st.edit(page.id) { it.copy(mark = !it.mark) } }
+            Item(I.image, "Seite als Bild teilen") { done(); nav.work("Bild wird erstellt", { val f = File(shareDir(), fileName(book.title) + ".png"); val b = PageRenderer(repo.files).bitmap(page, false, 2000); f.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }; f }) { shareFile(it, "image/png") } }
+            Item(I.share, "Heft als PDF teilen") { done(); nav.sharePdf(book.title, st.pages) }; Item(I.check, "Hausaufgabe eintragen", "Landet im Planer") { done(); nav.homework = book.subject }
+            Item(I.moon, if (prefs.darkPaper) "Helles Papier" else "Dunkles Papier") { done(); prefs.darkPaper = !prefs.darkPaper }; Item(I.hand, if (prefs.penOnly) "Mit dem Finger schreiben" else "Nur mit dem Stift schreiben") { done(); prefs.penOnly = !prefs.penOnly; prefs.penSeen = true; if (prefs.tool == Tool.HAND.name) prefs.tool = Tool.PEN.name }
+            Item(I.eraser, "Seite leeren", bad = true) { panel = Panel.WIPE }; Item(I.trash, "Seite löschen", bad = true) { done(); st.removePages(setOf(page.id)); hub.toast = "Seite gelöscht. Mit Rückgängig kommt sie wieder." }
+        } }
+        Panel.WIPE -> Ask("Seite leeren?", "Alles auf dieser Seite wird entfernt. Mit Rückgängig kommt es wieder.", "Leeren", true, done) { st.sel = null; st.edit(page.id) { it.copy(strokes = emptyList(), texts = emptyList(), images = emptyList()) } }
+        Panel.PAPER -> Sheet("Papier", done, 540.dp) { var all by remember { mutableStateOf(false) }; PaperPick(page.paper) { n -> st.commit(st.pages.map { if (it.pdf == null && (all || it.id == page.id)) it.copy(paper = n) else it }); prefs.paper = n.name; done() }; Toggle("Für alle Seiten im Heft", v = all) { all = it } }
+        Panel.PAGES -> PagesSheet(st, v?.cur ?: 0, nav, book, done) { i -> done(); v?.goTo(i) }
+        Panel.AUDIO -> AudioSheet(File(repo.audioDir, book.id), done) { if (ContextCompat.checkSelfPermission(App.it, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) record() else mic.launch(Manifest.permission.RECORD_AUDIO) }
+        Panel.TABLE -> TableSheet(done) { r, k -> insert(table(r, k, 0xFF111111.toInt())) }; Panel.FORMULA -> FormulaSheet(done) { insert(it, .4f) }; Panel.GRAPH -> GraphSheet(done) { insert(it) }
+        Panel.CALC -> CalcSheet(done) { s -> insert(Insert(emptyList(), listOf(TextBox(s, 120f, 0f, 30f, prefs.penColor)))) }
+        Panel.NAME -> { st.save(); BookMenu(repo.book(book.id)!!, nav, done) }
+        Panel.SPLIT -> Sheet("Daneben öffnen", done, 460.dp) { Column { repo.books.filter { it.trash == 0L }.sortedByDescending { it.edited }.take(30).forEach { b -> Row(Modifier.fillMaxWidth().clip(R12).clickable { done(); nav.open += b.id }.padding(10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { Box(Modifier.size(14.dp, 20.dp).clip(RoundedCornerShape(3.dp)).background(colorOf(repo.subject(b.subject)))); Tx(b.title, T.strong, m = Modifier.weight(1f), lines = 1); Tx(if (b.id == book.id) "Dieses Heft" else ago(b.edited), T.small, C.muted) } } } }
+        Panel.CARD -> st.sel?.let { s -> CardFrom(s, st, book, done) } ?: done()
+        null -> {}
+    }
+    text?.let { t -> TextSheet(t, prefs, { text = null }) { n -> text = null; st?.edit(t.page) { p -> p.copy(texts = if (t.t == null) p.texts + listOfNotNull(n) else p.texts.mapNotNull { if (it == t.t) n else it }) } } }
+    scan?.let { ScanSheet(it, { scan = null }) { b, whole -> scan = null; if (!whole) insert(b) else { val at = (v?.cur ?: 0) + 1; nav.work("Seite wird angelegt", { Page(paper = Paper.BLANK, images = listOf(repo.place(b, PAGE_H, .96f))) }) { st?.addPages(at, listOf(it)); v?.post { v.goTo(at) } } } } }
+    ocr?.let { (s, t) -> OcrSheet(t, { ocr = null }) { n -> ocr = null; val lines = n.split("\n").size; st?.let { x -> x.replace(s, Sel(s.page, texts = listOf(TextRender.wrap(TextBox(n, s.box.l, s.box.t, (s.box.h / lines / 1.25f).coerceIn(20f, 60f), s.strokes.firstOrNull()?.color ?: 0xFF111111.toInt()), PAGE_W - s.box.l - 30)))) } } }
+}
+
+@Composable private fun Pane(p: PaneState, nav: Nav, touch: () -> Unit, text: (TextAt) -> Unit, add: () -> Unit) {
+    val prefs = App.it.prefs; val desk = C.bg.toArgb(); val muted = C.muted.toArgb(); val dark = prefs.darkPaper; val st = p.st; val sel = st.sel; val tool = prefs.tool
+    AndroidView({ ctx -> InkView(ctx, st, prefs).apply { layoutParams = ViewGroup.LayoutParams(-1, -1); val r = { refresh() }; st.views += r; tag = r; contentDescription = "Schreibfläche"
+        nav.startPage.remove(p.id)?.let { pg -> goTo(st.index(pg)) }; p.view = this } },
+        Modifier.fillMaxSize(), onRelease = { v -> @Suppress("UNCHECKED_CAST") (v.tag as? () -> Unit)?.let { st.views -= it }; v.release(); if (p.view === v) p.view = null }) { v ->
+        v.desk = desk; v.muted = muted; v.dark = dark; v.onTouch = touch; v.onText = { a, b, c, d -> text(TextAt(a, b, c, d)) }; v.onAddPage = add
+        v.onRecordingAt = { t -> Audio.playing?.let { x -> val all = Audio.takes(x.file.parentFile!!); all.lastOrNull { it.start <= t }?.let { Audio.play(it, maxOf(0, (t - it.start).toInt() - 1500)) } } }
+        sel.hashCode(); tool.hashCode(); v.invalidate()
+    }
+}
+
+// ------------------------------------------------------------------------------------------ Leiste unter den Werkzeugen
+fun setColor(p: Prefs, c: Int) { if (p.tool == Tool.MARKER.name) p.markColor = c else p.penColor = c; if (c !in p.colors && c !in Prefs.PEN_COLORS && c !in Prefs.MARK_COLORS) p.colors += c }
+
+@Composable private fun Strip(st: EditorState?, prefs: Prefs, open: (Panel) -> Unit, paste: () -> Unit, toText: (Pair<Sel, String>) -> Unit) {
+    val sel = st?.sel; val hub = App.it.hub
+    Row(Modifier.fillMaxWidth().background(C.surface).padding(bottom = 5.dp).horizontalScroll(rememberScrollState()).heightIn(min = 46.dp).padding(horizontal = 12.dp), Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+        if (sel != null) {
+            if (Clip.front != null) Pill("Als Rückseite nehmen", true, icon = I.cards) { open(Panel.CARD) } else Pill("Karteikarte", false, icon = I.cards) { open(Panel.CARD) }
+            Pill("Kopieren", false, icon = I.copy) { Clip.sel = sel; hub.toast = "Kopiert" }; Pill("Doppeln", false, icon = I.plus) { st.duplicate() }
+            if (sel.images.isEmpty()) Pill("Farbe", false, icon = I.palette) { open(Panel.COLOR) }
+            if (sel.strokes.isNotEmpty()) {
+                Pill("In Text", false, icon = I.text) { hub.toast = "Handschrift wird gelesen"; hub.scope.launchSafe { val t = if (Ocr.prepare()) withContext(Dispatchers.Default) { Ocr.ink(sel.strokes) } else null; if (t.isNullOrBlank()) hub.toast = if (Ocr.state == Ocr.State.FAILED) "Das Sprachmodell ließ sich nicht laden. Beim ersten Mal brauchst du Internet." else "Hier wurde kein Text erkannt." else { hub.toast = ""; toText(sel to t) } } }
+                Pill("Glätten", false, icon = I.wave) { st.replace(sel, Sel(sel.page, sel.strokes.map { it.smoothed() }, sel.texts, sel.images)) }
+                Pill("Gerade ausrichten", false) { val a = lineAngle(sel.strokes); if (a == null || kotlin.math.abs(a) < .003f) hub.toast = "Das steht schon gerade." else st.replace(sel, sel.moved(Xf(sel.box.cx, sel.box.cy, angle = -a))) }
+            }
+            Pill("Als Bild teilen", false, icon = I.share) { st.page(sel.page)?.let { p -> hub.scope.launchSafe { val f = withContext(Dispatchers.IO) { File(shareDir(), "Ausschnitt.png").also { f -> f.outputStream().use { PageRenderer(App.it.repo.files).snippet(p, sel.box, 1600).compress(Bitmap.CompressFormat.PNG, 100, it) } } }; shareFile(f, "image/png") } } }
+            Pill("Löschen", false, icon = I.trash) { st.delete() }; return@Row
+        }
+        when (enumOr(prefs.tool, Tool.PEN)) {
+            Tool.PEN, Tool.SHAPE -> {
+                if (prefs.tool == Tool.SHAPE.name) { Shape.entries.forEach { s -> Pill(s.label, prefs.shape == s.name) { prefs.shape = s.name } }; Sep() }
+                (Prefs.PEN_COLORS + prefs.colors.takeLast(4)).distinct().forEach { x -> Dot(Color(x), prefs.penColor == x, label = "Stiftfarbe") { prefs.penColor = x } }; IBtn(I.palette, "Eigene Farbe", color = C.muted) { open(Panel.COLOR) }; Sep()
+                listOf(2f, 3f, 5f, 8f).forEach { w -> Width(w, prefs.penWidth == w) { prefs.penWidth = w } }; Sep()
+                val k = enumOr(prefs.penKind, PenKind.FOUNTAIN); Pill(if (prefs.penDash > 0) listOf("", "Gestrichelt", "Gepunktet")[prefs.penDash] else k.label, false, icon = I.gear) { open(Panel.PEN) }
+                prefs.pens.forEach { p -> FavPen(p, prefs) }
+            }
+            Tool.MARKER -> { (Prefs.MARK_COLORS + prefs.colors.takeLast(3)).distinct().forEach { x -> Dot(Color(x), prefs.markColor == x, label = "Markerfarbe") { prefs.markColor = x } }; IBtn(I.palette, "Eigene Farbe", color = C.muted) { open(Panel.COLOR) }; Sep(); listOf("Schmal" to 8f, "Normal" to 14f, "Breit" to 24f).forEach { (n, w) -> Pill(n, prefs.markWidth == w) { prefs.markWidth = w } }; IBtn(I.gear, "Marker einstellen", color = C.muted) { open(Panel.PEN) } }
+            Tool.ERASER -> { Pill("Ganzer Strich", !prefs.eraserFine) { prefs.eraserFine = false }; Pill("Nur berührte Stelle", prefs.eraserFine) { prefs.eraserFine = true }; Sep(); listOf("Klein" to 7f, "Mittel" to 14f, "Groß" to 26f).forEach { (n, w) -> Pill(n, prefs.eraser == w) { prefs.eraser = w } } }
+            Tool.LASSO -> { Tx("Umkreise etwas oder tippe es an.", T.small, C.muted); if (Clip.sel != null) Pill("Einfügen", false, icon = I.copy) { paste() }; if (Clip.front != null) Pill("Karteikarte: Rückseite umkreisen", true, icon = I.close) { Clip.front = null } }
+            Tool.TEXT -> Tx("Tippe auf die Seite, um zu tippen. Tippe auf einen Text, um ihn zu ändern.", T.small, C.muted)
+            Tool.LASER -> listOf(0xFFFF1744, 0xFF00E676, 0xFF2979FF, 0xFFFFEA00).forEach { x -> Dot(Color(x), prefs.laser == x.toInt(), label = "Laserfarbe") { prefs.laser = x.toInt() } }
+            Tool.HAND -> Tx("Ein Finger blättert, zwei zoomen. Zwei Finger tippen macht rückgängig.", T.small, C.muted)
+        }
+    }
+}
+@Composable private fun Sep() = Box(Modifier.padding(horizontal = 5.dp).size(1.dp, 24.dp).background(C.line))
+@Composable private fun Width(w: Float, on: Boolean, f: () -> Unit) = Box(Modifier.size(40.dp).clip(CircleShape).background(if (on) C.accent else Color.Transparent).clickable(role = Role.RadioButton, onClick = f).semantics { contentDescription = "Strichbreite ${w.toInt()}" }, Alignment.Center) { Box(Modifier.size((3 + w * 1.7f).dp).clip(CircleShape).background(if (on) C.accentFg else C.fg)) }
+@Composable private fun FavPen(p: Pen, prefs: Prefs) { val on = prefs.tool == (if (p.kind == PenKind.HIGHLIGHTER) Tool.MARKER else Tool.PEN).name && prefs.pen.let { it.color == p.color && it.kind == p.kind && it.dash == p.dash } && (if (p.kind == PenKind.HIGHLIGHTER) prefs.markWidth else prefs.penWidth) == p.width
+    Box(Modifier.size(40.dp).clip(R12).background(if (on) C.surface2 else Color.Transparent).border(1.dp, if (on) C.accent else C.line, R12).clickable(role = Role.Button) { prefs.use(p) }.semantics { contentDescription = "Lieblingsstift ${p.kind.label}" }, Alignment.Center) { Ic(if (p.kind == PenKind.HIGHLIGHTER) I.marker else I.pen, Color(inkColor(p.color, C.dark)), 21.dp) } }
+fun CoroutineScope.launchSafe(f: suspend () -> Unit) { launch { try { f() } catch (e: Exception) { App.it.hub.toast = e.message ?: "Das hat nicht geklappt." } } }
+
+@Composable private fun RecChip(stop: () -> Unit) { val t0 = remember { System.currentTimeMillis() }; var s by remember { mutableLongStateOf(0) }; LaunchedEffect(Unit) { while (true) { s = (System.currentTimeMillis() - t0) / 1000; delay(500) } }
+    Row(Modifier.clip(CircleShape).background(C.bad).clickable(role = Role.Button, onClick = stop).semantics { contentDescription = "Aufnahme beenden" }.heightIn(min = 38.dp).padding(horizontal = 12.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) { Ic(I.stop, Color(0xFF1B0A0C), 16.dp); Tx("%d:%02d".format(s / 60, s % 60), T.strong, Color(0xFF1B0A0C)) } }
+@Composable private fun PlayBar() = Row(Modifier.fillMaxWidth().background(C.surface).padding(horizontal = 10.dp, vertical = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+    IBtn(if (Audio.paused) I.play else I.pause, if (Audio.paused) "Weiter" else "Pause") { Audio.toggle() }; Tx("%d:%02d".format(Audio.pos / 60000, Audio.pos / 1000 % 60), T.small, C.muted)
+    Slider(Audio.pos.toFloat(), { Audio.seek(it.toInt()) }, Modifier.weight(1f), valueRange = 0f..maxOf(1f, Audio.length.toFloat()), colors = SliderDefaults.colors(thumbColor = C.accent, activeTrackColor = C.accent, inactiveTrackColor = C.surface2)); IBtn(I.close, "Wiedergabe beenden") { Audio.stopPlay() } }
