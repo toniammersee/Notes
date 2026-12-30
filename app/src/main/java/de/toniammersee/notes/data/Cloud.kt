@@ -31,7 +31,7 @@ fun guard(w: List<Write>): List<Write> = w.onEach {
 }
 
 /** Konto von Upcurve über REST (Firebase Auth und Firestore). Aufrufe blockieren, also nur im Hintergrund. */
-class Cloud(private val prefs: Prefs) : Store {
+class Cloud(private val prefs: Prefs, private val host: String = "https://firestore.googleapis.com") : Store {
     private var a: JSONObject? = runCatching { JSONObject(prefs.auth) }.getOrNull()
     val uid: String? get() = a?.optString("uid")?.ifEmpty { null }
     val email: String get() = a?.optString("email").orEmpty()
@@ -75,7 +75,7 @@ class Cloud(private val prefs: Prefs) : Store {
         keep(x.getString("uid"), x.optString("email"), j.getString("id_token"), j.optString("refresh_token", x.getString("refresh")), j.optLong("expires_in", 3600)); return j.getString("id_token")
     }
     private fun call(path: String, body: JSONObject? = null): JSONObject? {
-        val (c, j) = http("https://firestore.googleapis.com/v1/$ROOT$path", if (body == null) "GET" else "POST", body?.toString(), token = token())
+        val (c, j) = http("$host/v1/$ROOT$path", if (body == null) "GET" else "POST", body?.toString(), token = token())
         if (c == 200) return j
         if (c == 404 && body == null) return null
         val e = j.optJSONObject("error"); val st = e?.optString("status").orEmpty()
