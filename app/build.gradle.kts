@@ -42,7 +42,11 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
-    testOptions { unitTests { isIncludeAndroidResources = true; all { it.maxParallelForks = 3; it.maxHeapSize = "2g" } } }
+    testOptions { unitTests { isIncludeAndroidResources = true; all {
+        it.maxParallelForks = 3; it.maxHeapSize = "2g"
+        // Googles Spiegel von Maven Central: das Original drosselt den großen Download der Android-Laufzeit
+        it.systemProperty("robolectric.dependency.repo.id", "spiegel"); it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
+    } } }
 }
 
 dependencies {
