@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.toniammersee.notes.App
@@ -56,10 +57,12 @@ private val Ink = Color(0xFF1B1233)
     val c = colorOf(App.it.repo.subject(b.subject)); val spine = lerp(c, Ink, .38f)
     Box(m.aspectRatio(.74f).clip(RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp, topEnd = 12.dp, bottomEnd = 12.dp)).drawBehind { drawRect(c); drawRect(spine, size = Size(size.width * .085f, size.height)); drawRect(Color.White.copy(alpha = .22f), Offset(size.width * .085f, 0f), Size(1.dp.toPx(), size.height)) }
         .combinedClickable(role = Role.Button, onLongClick = long, onClick = f).semantics { contentDescription = "Heft ${b.title}" }) {
-        Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 10.dp, top = 12.dp, bottom = 10.dp)) {
-            Tx(b.title, T.head.copy(fontSize = 21.sp, lineHeight = 22.sp), Ink, lines = 4); Spacer(Modifier.weight(1f))
+        BoxWithConstraints(Modifier.fillMaxSize().padding(start = 20.dp, end = 10.dp, top = 12.dp, bottom = 10.dp)) { val room = maxWidth.value; Column(Modifier.fillMaxSize()) {
+            // Lange Wörter werden kleiner gesetzt statt mitten im Wort umgebrochen
+            val word = b.title.split(' ', '-').maxOf { it.length }; val fs = (room / LocalDensity.current.fontScale / (word * .5f)).coerceIn(14f, 21f)
+            Tx(b.title, T.head.copy(fontSize = fs.sp, lineHeight = (fs + 2).sp), Ink, lines = 4); Spacer(Modifier.weight(1f))
             Tx(pagesText(b.pages.size), T.small, Ink.copy(alpha = .78f), lines = 1)
-        }
+        } }
         if (b.fav) Ic(I.starOn, Ink.copy(alpha = .8f), 17.dp, Modifier.align(Alignment.BottomEnd).padding(9.dp))
     }
 }
@@ -114,7 +117,7 @@ private val Ink = Color(0xFF1B1233)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp)) {
                 if (lesson != null) Now(lesson, now, nav, wide, { new = it }, { subj = it })
-                else if (books.isNotEmpty()) { val b = books.first(); Tx("Zuletzt offen", T.body, C.muted); Tx(b.title, if (wide) T.hero else T.title, lines = 2); Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(10.dp)) { Btn("Weiterschreiben", true, I.pen) { nav.openBook(b.id, b.pages.lastOrNull()) }; Btn("Neues Heft", icon = I.plus) { plain = true } } }
+                else if (books.isNotEmpty()) { val b = books.first(); Tx("Zuletzt offen", T.body, C.muted); Tx(b.title, if (wide) T.hero else T.title, lines = 2); Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(10.dp)) { Btn("Weiterschreiben", true, I.pen) { nav.openBook(b.id, b.pages.lastOrNull()) } } }
                 else { Tx("Dein erstes Heft", if (wide) T.hero else T.title); Tx("Leg eins an oder hol deine alten Notizen und PDFs in den Einstellungen dazu.", color = C.muted); Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(10.dp)) { Btn("Neues Heft", true, I.plus) { plain = true }; Btn("Übernehmen") { nav.tab = Tab.SETTINGS } } }
             }
             if (App.it.prefs.hamster && hub.linked.hamster != null && wide) HamBubble(now)

@@ -53,7 +53,7 @@ class Ruler {
         for (i in -79..79) { val px = i * mm; val len = if (i % 10 == 0) 15f else if (i % 5 == 0) 10f else 6f; if (len < half - abs(px)) c.drawLine(px, 0f, px, -len, ink); if (i % 10 == 0 && abs(i) <= 70) c.drawText("${abs(i / 10)}", px, -20f, txt) }
         val r = 235f
         c.drawArc(-r, -r, r, r, 180f, 180f, false, ink)
-        for (g in 0..180 step 5) { val a = g * PI / 180; val k = if (g % 10 == 0) 13f else 7f; c.drawLine((r * cos(a)).toFloat(), (-r * sin(a)).toFloat(), ((r - k) * cos(a)).toFloat(), (-(r - k) * sin(a)).toFloat(), ink); if (g % 30 == 0) c.drawText("$g", ((r - 28) * cos(a)).toFloat(), (-(r - 28) * sin(a)).toFloat() + if (g % 180 == 0) -8f else 5f, txt) }
+        for (g in 0..180 step 5) { val a = g * PI / 180; val k = if (g % 10 == 0) 13f else 7f; c.drawLine((r * cos(a)).toFloat(), (-r * sin(a)).toFloat(), ((r - k) * cos(a)).toFloat(), (-(r - k) * sin(a)).toFloat(), ink); if (g % 30 == 0) c.drawText("$g", ((r - 28) * cos(a)).toFloat(), (-(r - 28) * sin(a)).toFloat() + if (g % 180 == 0) -40f else 5f, txt) }
         c.drawLine(0f, 0f, 0f, -half, ink)
         c.drawLine(0f, -half, 0f, -half - 60, ink)
         grip.color = 0xFFB7A1F7.toInt(); c.drawCircle(0f, -half - 60, 20f, grip); grip.color = 0xFF1B1233.toInt(); c.drawCircle(0f, -half - 60, 7f, grip)

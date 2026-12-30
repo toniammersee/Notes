@@ -78,7 +78,7 @@ class InkView(ctx: Context, val st: EditorState, private val prefs: Prefs) : Vie
         fling = null; ty = -(tops[i] - GAP / 2) * s; clamp(); moved(); if (!animate) settle()
     }
     private var pending = 0
-    fun toggleRuler() { ruler.visible = !ruler.visible; rulerOn = ruler.visible; if (ruler.visible) { ruler.x = PAGE_W / 2; ruler.y = wy(height / 2f) + 150; ruler.angle = 0f }; invalidate() }
+    fun toggleRuler() { ruler.visible = !ruler.visible; rulerOn = ruler.visible; if (ruler.visible) { ruler.x = PAGE_W / 2; ruler.y = wy(height / 2f) + 215; ruler.angle = 0f }; invalidate() }
     fun fitWidth() { val c = wy(height / 2f); s = fit; tx = 0f; ty = height / 2f - c * s; clamp(); moved(); settle() }
     /** Sichtbare Mitte in Seitenkoordinaten, für Eingefügtes */
     fun center(): Pt { val i = cur.coerceIn(st.pages.indices); return Pt(wx(width / 2f).coerceIn(150f, PAGE_W - 150), (wy(height / 2f) - tops[i]).coerceIn(150f, st.pages[i].h - 150)) }
@@ -199,7 +199,10 @@ class InkView(ctx: Context, val st: EditorState, private val prefs: Prefs) : Vie
     private val accent = 0xFF8E6BF0.toInt()
 
     override fun onDraw(c: Canvas) {
-        c.drawColor(desk); if (s == 0f) return
+        // Compose schneidet eingebettete Ansichten nicht zu
+        c.save(); c.clipRect(0, 0, width, height); c.drawColor(desk); if (s != 0f) paint(c); c.restore()
+    }
+    private fun paint(c: Canvas) {
         val vis = visible(); val drag = move
         c.save(); c.translate(tx, ty); c.scale(s, s)
         for (i in vis) {
@@ -359,7 +362,10 @@ class InkView(ctx: Context, val st: EditorState, private val prefs: Prefs) : Vie
         if (erasing) { erasing = false; eraserAt = null; st.endLive(); checkIdle(); invalidate(); return }
         val l = live; live = null; val q = lasso; lasso = null
         if (cancel) { invalidate(); return }
-        if (q != null) { select(q.toArray(), tap); invalidate(); return }
+        if (q != null) {
+            // Ein geschlossener Kreis endet, wo er anfing. Ein Tipp ist es nur, wenn der Stift nie weit weg war.
+            val a = q.toArray(); select(a, a.indices.step(2).all { hypot(a[it] - a[0], a[it + 1] - a[1]) * s < slop }); invalidate(); return
+        }
         if (l != null) {
             val x = l.stroke().let { if (l.shape == null) thin(it) else it }
             if (x.n > 1 || l.tool != Tool.SHAPE) st.pages.getOrNull(l.page)?.let { p -> st.edit(p.id) { it.copy(strokes = it.strokes + x) } }

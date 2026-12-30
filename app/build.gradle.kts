@@ -42,7 +42,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
-    testOptions { unitTests { isIncludeAndroidResources = true; all { it.maxParallelForks = 2; it.maxHeapSize = "2g" } } }
+    testOptions { unitTests { isIncludeAndroidResources = true; all { it.maxParallelForks = 3; it.maxHeapSize = "2g" } } }
 }
 
 dependencies {

@@ -104,6 +104,6 @@ val R16 = RoundedCornerShape(14.dp)
 @Composable fun Dot(c: Color, sel: Boolean, size: Dp = 26.dp, label: String = "Farbe", long: (() -> Unit)? = null, f: () -> Unit) {
     @OptIn(ExperimentalFoundationApi::class)
     Box(Modifier.size(size + 12.dp).clip(CircleShape).combinedClickable(role = Role.Button, onLongClick = long, onClick = f).semantics { contentDescription = label; selected = sel }, Alignment.Center) {
-        if (sel) Box(Modifier.size(size + 8.dp).border(2.5.dp, C.accent, CircleShape)); Box(Modifier.size(size - if (sel) 2.dp else 0.dp).clip(CircleShape).background(c).border(1.dp, C.fg.copy(alpha = .22f), CircleShape))
+        if (sel) Box(Modifier.size(size + 8.dp).border(2.5.dp, C.accent, CircleShape)); Box(Modifier.size(size - if (sel) 2.dp else 0.dp).clip(CircleShape).background(c).border(1.dp, C.fg.copy(alpha = .38f), CircleShape))
     }
 }
