@@ -134,7 +134,7 @@ import kotlinx.coroutines.withContext
     var s by remember { mutableStateOf("") }; var deg by remember { mutableStateOf(true) }; val r = remember(s, deg) { if (s.isBlank()) null else Calc.eval(s.replace('×', '*').replace('÷', '/').replace('−', '-'), deg) }
     Sheet("Taschenrechner", close, 420.dp, { Btn("Ins Heft schreiben", on = r != null) { close(); f("$s = ${Calc.fmt(r!!)}") } }) {
         Field(s, "Rechnung") { s = it }; Tx(if (r != null) "= " + Calc.fmt(r) else " ", T.title, C.accentInk)
-        listOf("sin( cos( tan( sqrt( ^", "7 8 9 ÷ (", "4 5 6 × )", "1 2 3 − pi", "0 , C + ⌫").forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) { row.split(" ").forEach { k -> val n = k[0].isDigit() || k == ","; Box(Modifier.weight(1f).height(48.dp).clip(R12).background(if (n) C.surface2 else C.bg).clickable(role = Role.Button) { s = when (k) { "C" -> ""; "⌫" -> s.dropLast(1); else -> s + k } }.semantics { contentDescription = if (k == "⌫") "Zurück löschen" else k }, Alignment.Center) { Tx(k.removeSuffix("("), T.strong) } } } }
+        listOf("sin( cos( tan( sqrt( ^", "7 8 9 ÷ (", "4 5 6 × )", "1 2 3 − pi", "0 , C + ⌫").forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) { row.split(" ").forEach { k -> val n = k[0].isDigit() || k == ","; Box(Modifier.weight(1f).height(48.dp).clip(R12).background(if (n) C.surface2 else C.bg).clickable(role = Role.Button) { s = when (k) { "C" -> ""; "⌫" -> s.dropLast(1); else -> s + k } }.semantics { contentDescription = if (k == "⌫") "Zurück löschen" else k }, Alignment.Center) { Tx(if (k.length > 1) k.removeSuffix("(") else k, T.strong) } } } }
         Pills(listOf(true, false), deg, { if (it) "Grad" else "Bogenmaß" }) { deg = it }
     }
 }
