@@ -11,6 +11,8 @@ APK aus den [Releases](../../releases) laden und öffnen. Auf dem Handy dieselbe
 - **Stundenplan:** in WebUntis im Browser auf das Profil, „Freigaben“, „Zugriff über Untis Mobile“, „Anzeigen“, und den QR-Code in den Einstellungen scannen.
 
 ## Bedienung
+Oben stehen Hefte, Karten und Noten. Ein Tipp auf „Alle Fächer“ wechselt das Fach und führt zu Favoriten und Papierkorb. Im Heft gibt es eine Werkzeugzeile: Ein Tipp auf die Strichbreite stellt den Stift ein, **Plus** fügt etwas ein, die **drei Punkte** haben Geodreieck, Aufnahmen und das zweite Heft, ein Tipp auf die Seitenzahl zeigt alle Seiten.
+
 Der Stift schreibt, der Finger blättert, zwei Finger zoomen. Die Taste am S Pen radiert. Zwei-Finger-Tipp macht rückgängig, Drei-Finger-Tipp stellt wieder her. Wer am Ende eines Strichs kurz stillhält, bekommt eine saubere Form.
 
 ## Bauen

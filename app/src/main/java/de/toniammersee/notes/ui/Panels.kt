@@ -49,19 +49,23 @@ import kotlinx.coroutines.withContext
 @Composable private fun Slide(v: Float, r: ClosedFloatingPointRange<Float>, m: Modifier = Modifier, f: (Float) -> Unit) = Slider(v, f, m, valueRange = r, colors = SliderDefaults.colors(thumbColor = C.accent, activeTrackColor = C.accent, inactiveTrackColor = C.surface2))
 @Composable private fun Pic(b: Bitmap?, m: Modifier = Modifier) = Box(m.fillMaxWidth().clip(R12).background(Color.White), Alignment.Center) { b?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize().padding(6.dp), contentScale = ContentScale.Fit) } }
 
-@Composable fun PenSheet(p: Prefs, close: () -> Unit) {
-    val mark = p.tool == Tool.MARKER.name; val w = if (mark) p.markWidth else p.penWidth
-    Sheet(if (mark) "Marker" else "Stift", close, 480.dp) {
-        // Echte Probe mit genau dem Stift, der danach schreibt
-        val pen = if (mark) Pen(PenKind.HIGHLIGHTER, p.markColor, w * Prefs.MARK_FACTOR) else Pen(enumOr(p.penKind, PenKind.FOUNTAIN), p.penColor, w, p.penDash)
-        Pic(remember(pen) { Bitmap.createBitmap(1000, 200, Bitmap.Config.ARGB_8888).also { b -> val n = 90; InkPainter().draw(android.graphics.Canvas(b), Stroke(FloatArray(n * 2) { i -> val k = i / 2f / n; if (i % 2 == 0) 90 + 820 * ((i / 2) / (n - 1f)) else 100 + 42 * kotlin.math.sin(k * 14f) }, pen.color, pen.width, pen.kind, FloatArray(n) { .25f + .6f * kotlin.math.abs(kotlin.math.sin(it / 9f)) }, pen.dash)) } }, Modifier.height(96.dp))
-        if (!mark) { Pills(listOf(PenKind.FOUNTAIN, PenKind.FINELINER), pen.kind, { it.label }) { p.penKind = it.name }; Pills(listOf(0, 1, 2), p.penDash, { listOf("Durchgezogen", "Gestrichelt", "Gepunktet")[it] }) { p.penDash = it }; if (pen.kind == PenKind.FOUNTAIN) Tx("Der Füller wird dicker, je fester du drückst.", T.small, C.muted) }
-        Row(verticalAlignment = Alignment.CenterVertically) { Tx("Breite ${w.toInt()}", T.strong, m = Modifier.width(92.dp)); val set = { x: Float -> val v = Math.round(x).toFloat().coerceIn(1f, 100f); if (mark) p.markWidth = v else p.penWidth = v }; IBtn(I.minus, "Dünner") { set(w - 1) }; Slide(w, 1f..(if (mark) 100f else 40f), Modifier.weight(1f), set); IBtn(I.plus, "Dicker") { set(w + 1) } }
-        val cur = pen.copy(width = w); val has = cur in p.pens
-        if (p.pens.isNotEmpty()) { Lbl("Lieblingsstifte"); Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) { p.pens.forEach { x -> Pill("${x.kind.label} ${x.width.toInt()}", x == cur, Color(x.color)) { p.use(x) } } } }
-        Btn(if (has) "Aus den Lieblingsstiften entfernen" else "Als Lieblingsstift merken", icon = if (has) I.starOn else I.star, on = has || p.pens.size < 8) { p.pens = if (has) p.pens - cur else p.pens + cur }
-    }
+fun mm(w: Float) = "%.1f mm".format(java.util.Locale.GERMANY, w * 210 / PAGE_W)
+
+/** Stift oder Marker einstellen; steht im Fenster unter der Strichbreite. */
+@Composable fun PenPanel(p: Prefs, custom: () -> Unit) = Column(Modifier.padding(vertical = 8.dp), Arrangement.spacedBy(14.dp)) {
+    val mark = p.tool == Tool.MARKER.name; val w = if (mark) p.markWidth else p.penWidth; val kind = enumOr(p.penKind, PenKind.FOUNTAIN); val color = if (mark) p.markColor else p.penColor
+    val set = { x: Float -> val v = Math.round(x).toFloat().coerceIn(1f, 100f); if (mark) p.markWidth = v else p.penWidth = v }
+    if (!mark) { Pills(listOf(PenKind.FOUNTAIN, PenKind.FINELINER), kind, { it.label }) { p.penKind = it.name }; Pills(listOf(0, 1, 2), p.penDash, { listOf("Linie", "Striche", "Punkte")[it] }) { p.penDash = it } }
+    Column { Row { Lbl("Breite"); Spacer(Modifier.weight(1f)); Tx(mm(if (mark) w * Prefs.MARK_FACTOR else w), T.small) }
+        Row(verticalAlignment = Alignment.CenterVertically) { IBtn(I.minus, "Dünner", color = C.muted, size = 40.dp) { set(w - 1) }; Slide(w, 1f..(if (mark) 60f else 24f), Modifier.weight(1f), set); IBtn(I.plus, "Dicker", color = C.muted, size = 40.dp) { set(w + 1) } } }
+    Column { Lbl("Farbe"); @OptIn(ExperimentalLayoutApi::class) FlowRow(Modifier.offset(x = (-6).dp)) { ((if (mark) Prefs.MARK_COLORS else Prefs.PEN_COLORS) + p.colors.takeLast(5)).distinct().forEach { x -> Dot(Color(x), color == x, label = if (mark) "Markerfarbe" else "Stiftfarbe") { p.color(x) } }; IBtn(I.plus, "Eigene Farbe", color = C.muted, size = 38.dp, f = custom) } }
+    val cur = if (mark) Pen(PenKind.HIGHLIGHTER, p.markColor, w) else Pen(kind, p.penColor, w, p.penDash); val has = cur in p.pens
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { Lbl("Gemerkte Stifte"); @OptIn(ExperimentalLayoutApi::class) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        p.pens.forEach { x -> FavPen(x, x == cur) { p.use(x) } }
+        if (has || p.pens.size < 8) Pill(if (has) "Vergessen" else "Merken", false) { p.pens = if (has) p.pens - cur else p.pens + cur } } }
 }
+@Composable private fun FavPen(p: Pen, on: Boolean, f: () -> Unit) = Row(Modifier.clip(R12).background(if (on) C.surface2 else Color.Transparent).border(1.dp, if (on) C.edge else C.line, R12).clickable(role = Role.Button, onClick = f).semantics { contentDescription = "Gemerkter Stift ${p.kind.label}" }.heightIn(min = 40.dp).padding(horizontal = 10.dp), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
+    Box(Modifier.size(12.dp).clip(CircleShape).background(Color(p.color)).border(1.dp, C.fg.copy(alpha = .38f), CircleShape)); Tx(mm(if (p.kind == PenKind.HIGHLIGHTER) p.width * Prefs.MARK_FACTOR else p.width), T.small, lines = 1) }
 
 @Composable fun ColorSheet(start: Int, close: () -> Unit, f: (Int) -> Unit) {
     val hsv = remember { FloatArray(3).also { android.graphics.Color.colorToHSV(start, it) } }; var h by remember { mutableFloatStateOf(hsv[0]) }; var s by remember { mutableFloatStateOf(hsv[1]) }; var v by remember { mutableFloatStateOf(hsv[2]) }; val c = Color.hsv(h.coerceIn(0f, 360f), s, v)

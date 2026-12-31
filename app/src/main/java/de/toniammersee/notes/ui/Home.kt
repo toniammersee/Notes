@@ -23,19 +23,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.toniammersee.notes.App
@@ -48,117 +48,69 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-fun colorOf(s: Subject?) = if (s == null) Color(0xFF9C99B3) else Color(s.color)
-private val Ink = Color(0xFF1B1233)
+fun newSubject(name: String = "", untis: String = "") = Subject("", name, SUBJECT_COLORS[App.it.repo.subjects.size % SUBJECT_COLORS.size], untis)
 
-/** Heft im Regal: Deckel in der Farbe des Fachs, dunkler Rücken links. Das eine Element, das auffallen darf. */
+/** Heft als Karte: oben die erste Seite, darunter Titel, Fach und Datum. */
 @OptIn(ExperimentalFoundationApi::class)
-@Composable fun Cover(b: Book, m: Modifier = Modifier, long: (() -> Unit)? = null, f: () -> Unit) {
-    val c = colorOf(App.it.repo.subject(b.subject)); val spine = lerp(c, Ink, .38f)
-    Box(m.aspectRatio(.74f).clip(RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp, topEnd = 12.dp, bottomEnd = 12.dp)).drawBehind { drawRect(c); drawRect(spine, size = Size(size.width * .085f, size.height)); drawRect(Color.White.copy(alpha = .22f), Offset(size.width * .085f, 0f), Size(1.dp.toPx(), size.height)) }
-        .combinedClickable(role = Role.Button, onLongClick = long, onClick = f).semantics { contentDescription = "Heft ${b.title}" }) {
-        BoxWithConstraints(Modifier.fillMaxSize().padding(start = 20.dp, end = 10.dp, top = 12.dp, bottom = 10.dp)) { val room = maxWidth.value; Column(Modifier.fillMaxSize()) {
-            // Lange Wörter werden kleiner gesetzt statt mitten im Wort umgebrochen
-            val word = b.title.split(' ', '-').maxOf { it.length }; val fs = (room / LocalDensity.current.fontScale / (word * .5f)).coerceIn(14f, 21f)
-            Tx(b.title, T.head.copy(fontSize = fs.sp, lineHeight = (fs + 2).sp), Ink, lines = 4); Spacer(Modifier.weight(1f))
-            Tx(pagesText(b.pages.size), T.small, Ink.copy(alpha = .78f), lines = 1)
-        } }
-        if (b.fav) Ic(I.starOn, Ink.copy(alpha = .8f), 17.dp, Modifier.align(Alignment.BottomEnd).padding(9.dp))
+@Composable private fun BookCard(b: Book, wide: Boolean, menu: () -> Unit, f: () -> Unit) {
+    val repo = App.it.repo; val id = b.pages.firstOrNull(); var p by remember(id) { mutableStateOf<Page?>(null) }
+    LaunchedEffect(id, b.edited) { if (id != null) p = withContext(Dispatchers.IO) { repo.page(id) } }
+    Column(Modifier.clip(R16).background(C.surface).border(1.dp, C.line, R16).combinedClickable(role = Role.Button, onLongClick = menu, onClick = f).semantics { contentDescription = "Heft ${b.title}" }) {
+        Box(Modifier.fillMaxWidth().height(if (wide) 132.dp else 104.dp).clipToBounds().background(if (App.it.prefs.darkPaper) Color(0xFF17151F) else Color.White)) { p?.let { Thumb(it, Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, true)) } }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(C.line))
+        Row(Modifier.padding(start = 14.dp, end = 2.dp, top = 6.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) { Tx(b.title, T.strong, m = Modifier.weight(1f, false), lines = 1); if (b.fav) Ic(I.starOn, C.muted, 14.dp) }
+                val s = repo.subject(b.subject)?.name; Tx(if (wide) listOfNotNull(s, pagesText(b.pages.size), ago(b.edited).ifEmpty { null }).joinToString(", ") else s ?: pagesText(b.pages.size), T.small, C.muted, lines = 1)
+            }
+            IBtn(I.more, "Mehr zu ${b.title}", color = C.muted, size = 40.dp, f = menu)
+        }
     }
 }
 
+/** Kopfzeile mit den drei Bereichen, Suche und Einstellungen. Darunter der Inhalt. */
 @Composable fun Shell(nav: Nav) = BoxWithConstraints(Modifier.fillMaxSize().background(C.bg)) {
-    val wide = maxWidth >= 720.dp
-    if (wide) Row(Modifier.fillMaxSize()) { Rail(nav); Box(Modifier.weight(1f).fillMaxHeight().systemBarsPadding().displayCutoutPadding()) { Content(nav, true) } }
-    else Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f).statusBarsPadding()) { Content(nav, false) }
-        Row(Modifier.fillMaxWidth().background(C.surface).navigationBarsPadding().padding(4.dp)) {
-            listOf(Triple(Tab.START, I.home, "Start"), Triple(Tab.BOOKS, I.books, "Hefte"), Triple(Tab.CARDS, I.cards, "Karten"), Triple(Tab.GRADES, I.grade, "Noten"), Triple(Tab.SETTINGS, I.gear, "Mehr")).forEach { (t, i, n) ->
-                val on = nav.tab == t; Column(Modifier.weight(1f).clip(R12).clickable(role = Role.Tab) { nav.tab = t }.padding(vertical = 7.dp), Arrangement.spacedBy(3.dp), Alignment.CenterHorizontally) { Ic(i, if (on) C.accentInk else C.muted); Tx(n, T.small.copy(fontSize = 12.sp), if (on) C.accentInk else C.muted, lines = 1) }
-            }
+    val wide = maxWidth >= 720.dp; val hub = App.it.hub; var find by remember { mutableStateOf(false) }
+    // Android gibt beim Öffnen gern dem ersten Textfeld den Fokus; die Tastatur soll aber erst beim Antippen kommen
+    var ready by remember { mutableStateOf(false) }; LaunchedEffect(Unit) { delay(500); ready = true }
+    val search = { q: String -> nav.query = q; if (nav.tab != Tab.BOOKS) nav.tab = Tab.BOOKS }
+    Column(Modifier.fillMaxSize().systemBarsPadding().displayCutoutPadding()) {
+        Row(Modifier.fillMaxWidth().height(if (wide) 64.dp else 56.dp).padding(start = if (wide) 28.dp else 6.dp, end = if (wide) 32.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            listOf(Tab.BOOKS, Tab.CARDS, Tab.GRADES).forEach { t -> val on = nav.tab == t; Box(Modifier.clip(R12).clickable(role = Role.Tab) { if (t == Tab.BOOKS) nav.show("") else nav.tab = t }.semantics { selected = on }.heightIn(min = 44.dp).padding(horizontal = 12.dp), Alignment.Center) { Tx(t.label, T.strong.copy(fontSize = 16.sp), if (on) C.fg else C.muted, lines = 1) } }
+            Spacer(Modifier.weight(1f))
+            if (wide) Field(nav.query, "Suchen", Modifier.width(240.dp).focusProperties { canFocus = ready }, icon = I.search, low = true, f = search) else IBtn(I.search, "Suchen", find) { find = !find; if (!find) nav.query = "" else nav.tab = Tab.BOOKS }
+            if (wide) Spacer(Modifier.width(8.dp))
+            val warn = hub.syncError.isNotEmpty() && !hub.syncError.startsWith("Offline"); IBtn(if (warn) I.warn else I.gear, "Einstellungen", nav.tab == Tab.SETTINGS, color = if (warn) C.warn else null) { nav.tab = Tab.SETTINGS }
         }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(C.line))
+        if (!wide && find && nav.tab == Tab.BOOKS) Field(nav.query, "Titel, Handschrift, PDF", Modifier.padding(start = 18.dp, end = 18.dp, top = 12.dp), focus = true, icon = I.search, low = true, f = search)
+        Box(Modifier.weight(1f)) { when (nav.tab) { Tab.BOOKS -> Books(nav, wide); Tab.CARDS -> Cards(nav, wide); Tab.GRADES -> GradesView(wide); Tab.SETTINGS -> Settings(nav, wide) } }
     }
-}
-@Composable private fun Content(nav: Nav, wide: Boolean) = when (nav.tab) { Tab.START -> Start(nav, wide); Tab.BOOKS -> Books(nav, wide); Tab.CARDS -> Cards(nav, wide); Tab.GRADES -> GradesView(wide); Tab.SETTINGS -> Settings(nav, wide) }
-
-@Composable private fun Rail(nav: Nav) {
-    val repo = App.it.repo; var edit by remember { mutableStateOf<Subject?>(null) }
-    Column(Modifier.width(236.dp).fillMaxHeight().background(C.surface).systemBarsPadding().padding(horizontal = 12.dp, vertical = 14.dp)) {
-        Tx("Notes", T.title, C.accentInk, Modifier.padding(start = 12.dp, bottom = 12.dp))
-        RailRow(I.home, "Start", nav.tab == Tab.START) { nav.tab = Tab.START }
-        RailRow(I.books, "Alle Hefte", nav.tab == Tab.BOOKS && nav.filter == "") { nav.show("") }
-        RailRow(I.star, "Favoriten", nav.tab == Tab.BOOKS && nav.filter == "*") { nav.show("*") }
-        Row(Modifier.padding(start = 12.dp, top = 16.dp), verticalAlignment = Alignment.CenterVertically) { Tx("Fächer", T.small, C.muted, Modifier.weight(1f)); IBtn(I.plus, "Neues Fach", color = C.muted, size = 38.dp) { edit = Subject(id = "", name = "", color = SUBJECT_COLORS[repo.subjects.size % SUBJECT_COLORS.size]) } }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            repo.subjects.forEach { s -> RailRow(null, s.name, nav.tab == Tab.BOOKS && nav.filter == s.id, Color(s.color), long = { edit = s }) { nav.show(s.id) } }
-            if (repo.subjects.isEmpty()) Tx("Lege deine Fächer an, dann sortieren sich die Hefte von selbst.", T.small, C.muted, Modifier.padding(12.dp, 4.dp))
-        }
-        RailRow(I.cards, "Karteikarten", nav.tab == Tab.CARDS, n = repo.cards.count { it.due <= System.currentTimeMillis() }) { nav.tab = Tab.CARDS }
-        RailRow(I.grade, "Noten", nav.tab == Tab.GRADES) { nav.tab = Tab.GRADES }
-        RailRow(I.trash, "Papierkorb", nav.tab == Tab.BOOKS && nav.filter == "-") { nav.show("-") }
-        RailRow(I.gear, "Einstellungen", nav.tab == Tab.SETTINGS, warn = App.it.hub.syncError.isNotEmpty() && !App.it.hub.syncError.startsWith("Offline")) { nav.tab = Tab.SETTINGS }
-    }
-    edit?.let { SubjectSheet(it, nav) { edit = null } }
-}
-@OptIn(ExperimentalFoundationApi::class)
-@Composable private fun RailRow(i: ImageVector?, s: String, on: Boolean, dot: Color? = null, n: Int = 0, warn: Boolean = false, long: (() -> Unit)? = null, f: () -> Unit) =
-    Row(Modifier.fillMaxWidth().clip(R12).background(if (on) C.surface2 else Color.Transparent).combinedClickable(role = Role.Tab, onLongClick = long, onClick = f).heightIn(min = 44.dp).padding(horizontal = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        if (i != null) Ic(i, if (on) C.accentInk else C.muted, 21.dp) else Box(Modifier.width(21.dp), Alignment.Center) { Box(Modifier.size(9.dp, 16.dp).clip(RoundedCornerShape(2.dp)).background(dot ?: C.muted)) }
-        Tx(s, T.strong, if (on) C.fg else C.fg.copy(alpha = .86f), Modifier.weight(1f), 1); if (n > 0) Tx("$n", T.small, C.accentInk); if (warn) Ic(I.warn, C.warn, 18.dp)
-    }
-
-// ------------------------------------------------------------------------------------------ Start
-@Composable private fun Start(nav: Nav, wide: Boolean) {
-    val repo = App.it.repo; val hub = App.it.hub; var now by remember { mutableStateOf(LocalDateTime.now()) }
-    LaunchedEffect(Unit) { while (true) { delay(20_000); now = LocalDateTime.now() } }
-    val books = repo.books.filter { it.trash == 0L }.sortedByDescending { it.edited }; val lesson = remember(now, hub.lessons) { hub.nextLesson(now) }
-    var new by remember { mutableStateOf<Subject?>(null) }; var plain by remember { mutableStateOf(false) }; var menu by remember { mutableStateOf<Book?>(null) }; var subj by remember { mutableStateOf<Subject?>(null) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = if (wide) 32.dp else 18.dp, vertical = if (wide) 26.dp else 14.dp), Arrangement.spacedBy(if (wide) 30.dp else 24.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp)) {
-                if (lesson != null) Now(lesson, now, nav, wide, { new = it }, { subj = it })
-                else if (books.isNotEmpty()) { val b = books.first(); Tx("Zuletzt offen", T.body, C.muted); Tx(b.title, if (wide) T.hero else T.title, lines = 2); Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(10.dp)) { Btn("Weiterschreiben", true, I.pen) { nav.openBook(b.id, b.pages.lastOrNull()) } } }
-                else { Tx("Dein erstes Heft", if (wide) T.hero else T.title); Tx("Leg eins an oder hol deine alten Notizen und PDFs in den Einstellungen dazu.", color = C.muted); Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(10.dp)) { Btn("Neues Heft", true, I.plus) { plain = true }; Btn("Übernehmen") { nav.tab = Tab.SETTINGS } } }
-            }
-            if (App.it.prefs.hamster && hub.linked.hamster != null && wide) HamBubble(now)
-        }
-        if (books.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) { Tx("Zuletzt", T.head, m = Modifier.weight(1f)); Btn("Neues Heft", icon = I.plus) { plain = true } }
-            Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) { books.take(12).forEach { b -> Column(Modifier.width(if (wide) 142.dp else 118.dp), Arrangement.spacedBy(7.dp)) { Cover(b, long = { menu = b }) { nav.openBook(b.id) }; Tx(ago(b.edited), T.small, C.muted, lines = 1) } } }
-        }
-        val ex = hub.linked.exams.take(5); val ta = hub.linked.tasks
-        if (hub.signedIn) { val a: @Composable (Modifier) -> Unit = { m -> Exams(ex, m) }; val b: @Composable (Modifier) -> Unit = { m -> Tasks(ta, nav, m) }
-            if (wide) Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) { b(Modifier.weight(1f)); a(Modifier.weight(1f)) } else { b(Modifier); a(Modifier) } }
-        else CardBox(Modifier.fillMaxWidth()) { Tx("Mit Upcurve und Planer verbinden", T.head); Tx("Melde dich mit deinem Upcurve-Konto an. Dann siehst du hier Prüfungen und Hausaufgaben, und deine Hefte sind auch auf dem Handy.", color = C.muted, m = Modifier.padding(top = 4.dp, bottom = 12.dp)); Btn("Anmelden") { nav.tab = Tab.SETTINGS } }
-        if (!hub.untisOn) Row(Modifier.fillMaxWidth().clip(R16).clickable { nav.tab = Tab.SETTINGS }.background(C.surface).padding(18.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) { Ic(I.qr, C.accentInk); Column(Modifier.weight(1f)) { Tx("Stundenplan verbinden", T.strong); Tx("Dann liegt hier immer das Heft der nächsten Stunde.", T.small, C.muted) }; Ic(I.next, C.muted) }
-    }
-    new?.let { NewBook(nav, it.id) { new = null } }; if (plain) NewBook(nav, "") { plain = false }; menu?.let { BookMenu(it, nav) { menu = null } }; subj?.let { SubjectSheet(it, nav) { subj = null } }
 }
 
-@Composable private fun Now(l: Lesson, now: LocalDateTime, nav: Nav, wide: Boolean, new: (Subject) -> Unit, addSubject: (Subject) -> Unit) {
-    val repo = App.it.repo; val s = App.it.hub.subjectOf(l); val m = now.hour * 60 + now.minute; val today = l.day == now.toLocalDate()
-    val books = if (s == null) emptyList() else repo.books.filter { it.trash == 0L && it.subject == s.id }.sortedByDescending { it.edited }
-    Row(horizontalArrangement = Arrangement.spacedBy(if (wide) 26.dp else 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        books.firstOrNull()?.let { b -> Cover(b, Modifier.width(if (wide) 150.dp else 96.dp)) { nav.openBook(b.id, b.pages.lastOrNull()) } }
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Tx(when { today && m in l.from until l.to -> "Jetzt, noch ${l.to - m} Minuten"; today && l.from - m <= 90 -> "In ${l.from - m} Minuten"; else -> "${dayName(l.day)} um ${hm(l.from)}" }, T.body, C.muted)
-            Tx(s?.name ?: l.title, if (wide) T.hero else T.title, lines = 2)
-            val info = listOfNotNull(l.room.ifEmpty { null }?.let { "Raum $it" }, if (l.exam) "Prüfung" else null, if (l.changed) l.note.ifEmpty { "Geändert" } else null).joinToString(", "); if (info.isNotEmpty()) Tx(info, color = if (l.changed) C.warn else C.fg)
-            Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(10.dp)) { when { books.isNotEmpty() -> Btn("Weiterschreiben", true, I.pen) { nav.openBook(books[0].id, books[0].pages.lastOrNull()) }; s != null -> Btn("Heft anlegen", true, I.plus) { new(s) }; else -> Btn("Fach anlegen", true, I.plus) { addSubject(Subject("", l.title, SUBJECT_COLORS[repo.subjects.size % SUBJECT_COLORS.size], l.short)) } } }
-        }
+/** Nächste Stunde als eine Zeile. Antippen öffnet das Heft dazu oder legt es an. */
+@Composable private fun NextLesson(nav: Nav, m: Modifier, new: (Subject) -> Unit, subject: (Subject) -> Unit) {
+    val hub = App.it.hub; val repo = App.it.repo; var now by remember { mutableStateOf(LocalDateTime.now()) }; LaunchedEffect(Unit) { while (true) { delay(20_000); now = LocalDateTime.now() } }
+    val l = remember(now, hub.lessons) { hub.nextLesson(now) } ?: return
+    val s = hub.subjectOf(l); val min = now.hour * 60 + now.minute; val today = l.day == now.toLocalDate(); val book = s?.let { x -> repo.books.filter { it.trash == 0L && it.subject == x.id }.maxByOrNull { it.edited } }
+    val t = listOfNotNull(s?.name ?: l.title, if (today && min in l.from until l.to) "noch ${l.to - min} Minuten" else if (today) hm(l.from) else "${dayName(l.day).replace("Morgen", "morgen")} ${hm(l.from)}", l.room.ifEmpty { null }?.let { "Raum $it" }, if (l.exam) "Prüfung" else null, if (l.changed) l.note.ifEmpty { "geändert" } else null).joinToString(", ")
+    Box(m.clip(R12).clickable(role = Role.Button) { when { book != null -> nav.openBook(book.id, book.pages.lastOrNull()); s != null -> new(s); else -> subject(newSubject(l.title, l.short)) } }.heightIn(min = 44.dp).padding(horizontal = 10.dp), Alignment.CenterStart) { Tx((if (today && min in l.from until l.to) "Jetzt: " else "Nächste Stunde: ") + t, T.small.copy(fontSize = 14.sp), if (l.changed) C.warn else C.muted, lines = 1) }
+}
+
+/** Hausaufgaben und Prüfungen aus dem Planer */
+@Composable private fun School(nav: Nav, close: () -> Unit) {
+    val l = App.it.hub.linked
+    Sheet("Aufgaben", close, 480.dp) {
+        if (App.it.hub.signedIn) { Tasks(l.tasks, nav, Modifier); Exams(l.exams.take(5), Modifier) }
+        else { Tx("Melde dich mit deinem Upcurve-Konto an. Dann siehst du hier Hausaufgaben und Prüfungen, und deine Hefte sind auch auf dem Handy.", color = C.muted); Btn("Anmelden", true) { close(); nav.tab = Tab.SETTINGS } }
     }
 }
-@Composable private fun HamBubble(now: LocalDateTime) {
-    val l = App.it.hub.linked; val h = l.hamster!!; val today = now.toLocalDate(); val over = l.tasks.count { !it.done && it.due != null && it.due.isBefore(today) }; val ex = l.exams.firstOrNull(); val due = l.tasks.count { !it.done && it.due == today.plusDays(1) }
-    val s = when { over > 0 -> if (over == 1) "Eine Hausaufgabe ist überfällig." else "$over Hausaufgaben sind überfällig."; ex != null && !ex.day.isAfter(today.plusDays(7)) -> "${ex.title} ist ${inDays(ex.day)}."; due > 0 -> if (due == 1) "Für morgen ist noch eine Aufgabe offen." else "Für morgen sind noch $due Aufgaben offen."; h.streak >= 2 -> "Deine Gym-Streak: ${h.streak} Tage."; else -> "Alles erledigt. Stark!" }
-    Column(Modifier.width(190.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) { Ham(h, when { over > 0 -> Mood.SAD; now.hour >= 22 || now.hour < 6 -> Mood.SLEEPY; else -> Mood.HAPPY }, Modifier.size(118.dp)); Tx(s, T.small, C.muted) }
-}
-@Composable private fun Exams(l: List<de.toniammersee.notes.data.Exam>, m: Modifier) = CardBox(m.fillMaxWidth()) {
-    Tx("Prüfungen", T.head, m = Modifier.padding(bottom = 8.dp)); if (l.isEmpty()) Tx("Keine eingetragen. Prüfungen trägst du im Planer ein.", color = C.muted)
+@Composable private fun Exams(l: List<de.toniammersee.notes.data.Exam>, m: Modifier) = Column(m.fillMaxWidth()) {
+    Tx("Prüfungen", T.head, m = Modifier.padding(bottom = 4.dp)); if (l.isEmpty()) Tx("Keine eingetragen. Prüfungen trägst du im Planer ein.", color = C.muted)
     l.forEach { e -> Row(Modifier.padding(vertical = 7.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Tx(e.title, T.strong, lines = 2); Tx(dayName(e.day) + if (e.due) ", Abgabe" else "", T.small, C.muted) }; Tx(inDays(e.day), T.strong, if (e.day.isBefore(LocalDate.now().plusDays(4))) C.warn else C.muted) } }
 }
-@Composable private fun Tasks(l: List<de.toniammersee.notes.data.Task>, nav: Nav, m: Modifier) = CardBox(m.fillMaxWidth()) {
-    Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) { Tx("Hausaufgaben", T.head, m = Modifier.weight(1f)); IBtn(I.plus, "Hausaufgabe eintragen", color = C.accentInk) { nav.homework = "" } }
+@Composable private fun Tasks(l: List<de.toniammersee.notes.data.Task>, nav: Nav, m: Modifier) = Column(m.fillMaxWidth()) {
+    Row(verticalAlignment = Alignment.CenterVertically) { Tx("Hausaufgaben", T.head, m = Modifier.weight(1f)); IBtn(I.plus, "Hausaufgabe eintragen", color = C.fg) { nav.homework = "" } }
     if (l.isEmpty()) Tx("Nichts offen. Neue Aufgaben landen auch im Planer.", color = C.muted)
     val today = LocalDate.now()
     l.take(8).forEach { t -> Row(Modifier.fillMaxWidth().clip(R12).clickable(role = Role.Checkbox) { App.it.hub.toggleTask(t) }.padding(vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
@@ -174,7 +126,7 @@ private val Ink = Color(0xFF1B1233)
     Sheet("Hausaufgabe", close, buttons = { Btn("Speichern", true, on = s.isNotBlank(), f = save) }) {
         if (!hub.signedIn) { Tx("Melde dich in den Einstellungen mit deinem Upcurve-Konto an. Hausaufgaben werden im Planer gespeichert.", color = C.muted); return@Sheet }
         Field(s, "Was ist zu tun?", focus = true, done = save) { s = it }
-        if (repo.subjects.isNotEmpty()) { Lbl("Fach"); Pills(listOf<Subject?>(null) + repo.subjects, sub, { it?.name ?: "Keins" }, { it?.let { x -> Color(x.color) } }) { sub = it } }
+        if (repo.subjects.isNotEmpty()) { Lbl("Fach"); Pills(listOf<Subject?>(null) + repo.subjects, sub, { it?.name ?: "Keins" }) { sub = it } }
         Lbl("Bis wann"); Pills((listOfNotNull(next) + (1L..7L).map { today.plusDays(it) }).distinct() + null, due, { d -> if (d == null) "Offen" else if (d == next) "Nächste Stunde (${dayName(d)})" else dayName(d) }) { due = it }
     }
 }
@@ -192,31 +144,42 @@ private fun find(q: String): List<Hit> {
 }
 
 @Composable private fun Books(nav: Nav, wide: Boolean) {
-    val repo = App.it.repo; val f = nav.filter; var q by remember { mutableStateOf("") }; var hits by remember { mutableStateOf<List<Hit>>(emptyList()) }; var byName by remember { mutableStateOf(false) }
-    var new by remember { mutableStateOf(false) }; var menu by remember { mutableStateOf<Book?>(null) }; var edit by remember { mutableStateOf<Subject?>(null) }; var wipe by remember { mutableStateOf(false) }
-    val s = repo.subject(f); val bin = f == "-"
-    val books = repo.books.filter { (it.trash != 0L) == bin && (f in listOf("", "-") || f == "*" && it.fav || it.subject == f) && it.title.contains(q.trim(), true) }.let { l -> if (byName) l.sortedBy { it.title.lowercase() } else l.sortedByDescending { it.edited } }
-    LaunchedEffect(q) { if (q.trim().length < 2) hits = emptyList() else { delay(250); hits = withContext(Dispatchers.Default) { find(q.trim()) } } }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) nav.incoming = listOf(u) }
-    LazyVerticalGrid(GridCells.Adaptive(if (wide) 142.dp else 104.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(if (wide) 32.dp else 18.dp, if (wide) 26.dp else 14.dp), horizontalArrangement = Arrangement.spacedBy(18.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        item(span = { GridItemSpan(maxLineSpan) }) { Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Tx(when { bin -> "Papierkorb"; f == "*" -> "Favoriten"; s != null -> s.name; else -> "Alle Hefte" }, T.title, m = Modifier.weight(1f), lines = 1)
-                if (s != null) IBtn(I.gear, "Fach bearbeiten", color = C.muted) { edit = s }
-                if (!bin) IBtn(if (byName) I.list else I.clock, if (byName) "Nach Name sortiert" else "Nach Datum sortiert", color = C.muted) { byName = !byName }
-                if (bin && books.isNotEmpty()) Btn("Leeren", bad = true) { wipe = true }
+    val repo = App.it.repo; val f = nav.filter; val q = nav.query.trim(); var hits by remember { mutableStateOf<List<Hit>>(emptyList()) }; var byName by remember { mutableStateOf(false) }; var menu by remember { mutableStateOf(false) }; var school by remember { mutableStateOf(false) }
+    var new by remember { mutableStateOf<String?>(null) }; var more by remember { mutableStateOf<Book?>(null) }; var edit by remember { mutableStateOf<Subject?>(null) }; var wipe by remember { mutableStateOf(false) }
+    val s = repo.subject(f); val bin = f == "-"; val empty = repo.books.none { it.trash == 0L }
+    val books = repo.books.filter { (it.trash != 0L) == bin && (f in listOf("", "-") || f == "*" && it.fav || it.subject == f) && (it.title.contains(q, true) || repo.subject(it.subject)?.name?.contains(q, true) == true) }.let { l -> if (byName) l.sortedBy { it.title.lowercase() } else l.sortedByDescending { it.edited } }
+    LaunchedEffect(q) { if (q.length < 2) hits = emptyList() else { delay(250); hits = withContext(Dispatchers.Default) { find(q) } } }
+    val side = if (wide) 40.dp else 18.dp
+    LazyVerticalGrid(GridCells.Adaptive(if (wide) 240.dp else 150.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(side, if (wide) 20.dp else 12.dp), horizontalArrangement = Arrangement.spacedBy(if (wide) 16.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(if (wide) 16.dp else 12.dp)) {
+        item(span = { GridItemSpan(maxLineSpan) }) { Column {
+            Row(Modifier.padding(bottom = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                Box { Row(Modifier.clip(R12).clickable(role = Role.Button) { menu = true }.heightIn(min = 44.dp).padding(end = 8.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) { Tx(when { bin -> "Papierkorb"; f == "*" -> "Favoriten"; s != null -> s.name; else -> "Alle Fächer" }, T.title, lines = 1); Ic(I.down, C.muted, 20.dp) }
+                    Drop(menu, { menu = false }) {
+                        val go = { x: String -> menu = false; nav.show(x) }
+                        Pick("Alle Fächer", f == "") { go("") }; repo.subjects.forEach { x -> Pick(x.name, f == x.id, { menu = false; edit = x }) { go(x.id) } }; Item(I.plus, "Neues Fach") { menu = false; edit = newSubject() }
+                        Line(); Pick("Favoriten", f == "*") { go("*") }; Pick("Papierkorb", bin) { go("-") }
+                        Line(); Item(I.list, if (byName) "Nach Datum sortieren" else "Nach Name sortieren") { menu = false; byName = !byName }
+                    } }
+                if (wide) NextLesson(nav, Modifier.weight(1f).wrapContentWidth(Alignment.End), { new = it.id }, { edit = it }); if (!wide || App.it.hub.nextLesson(LocalDateTime.now()) == null) Spacer(Modifier.weight(1f))
+                if (bin) { if (books.isNotEmpty()) Btn("Leeren", bad = true) { wipe = true } }
+                else { val n = App.it.hub.linked.tasks.count { !it.done }; if (wide) Btn(if (n > 0) "Aufgaben ($n)" else "Aufgaben") { school = true } else IBtn(I.check, "Aufgaben") { school = true }; if (wide) Btn("Neues Heft", icon = I.plus) { new = s?.id ?: "" } else IBtn(I.plus, "Neues Heft") { new = s?.id ?: "" } }
             }
-            if (!wide) Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) { Pill("Alle", f == "") { nav.filter = "" }; repo.subjects.forEach { x -> Pill(x.name, f == x.id, Color(x.color)) { nav.filter = x.id } }; Pill("Favoriten", f == "*") { nav.filter = "*" }; Pill("Papierkorb", bin) { nav.filter = "-" }; Pill("Fach", false, icon = I.plus) { edit = Subject("", "", SUBJECT_COLORS[repo.subjects.size % SUBJECT_COLORS.size]) } }
-            if (!bin) { Field(q, "Titel, Handschrift und PDF durchsuchen", icon = I.search) { q = it }; Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn("Neues Heft", true, I.plus) { new = true }; Btn("PDF", icon = I.pdf) { pick.launch(arrayOf("application/pdf")) } } }
+            if (!wide) NextLesson(nav, Modifier.offset(x = (-10).dp), { new = it.id }, { edit = it })
         } }
-        items(books, key = { it.id }) { b -> Column(verticalArrangement = Arrangement.spacedBy(7.dp)) { Cover(b, long = { menu = b }) { if (bin) menu = b else nav.openBook(b.id) }; Row(verticalAlignment = Alignment.CenterVertically) { Tx(ago(b.edited), T.small, C.muted, Modifier.weight(1f), 1); IBtn(I.more, "Mehr zu ${b.title}", color = C.muted, size = 34.dp) { menu = b } } } }
-        if (books.isEmpty() && hits.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { when { q.isNotEmpty() -> Empty("Nichts gefunden", if (App.it.prefs.ocr) "Neue Seiten sind erst nach ein paar Sekunden durchsuchbar." else "Um auch Handschrift zu finden, schalte in den Einstellungen die Texterkennung ein."); bin -> Empty("Der Papierkorb ist leer", "Gelöschte Hefte liegen hier, bis du ihn leerst."); f == "*" -> Empty("Noch keine Favoriten", "Tippe bei einem Heft auf die drei Punkte und wähle „Favorit“."); else -> Empty("Noch keine Hefte", "Leg ein neues an oder importiere eine PDF.") } }
+        items(books, key = { it.id }) { b -> BookCard(b, wide, { more = b }) { if (bin) more = b else nav.openBook(b.id) } }
+        if (books.isEmpty() && hits.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { when {
+            q.isNotEmpty() -> Empty("Nichts gefunden", if (App.it.prefs.ocr) "Neue Seiten sind erst nach ein paar Sekunden durchsuchbar." else "Um auch Handschrift zu finden, schalte in den Einstellungen die Texterkennung ein.")
+            bin -> Empty("Der Papierkorb ist leer", "Gelöschte Hefte liegen hier, bis du ihn leerst."); f == "*" -> Empty("Noch keine Favoriten", "Tippe bei einem Heft auf die drei Punkte und wähle „Favorit“.")
+            empty -> Empty("Dein erstes Heft", "Leg eins an oder hol deine alten Notizen in den Einstellungen dazu.") { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Btn("Heft anlegen", true) { new = "" }; Btn("Übernehmen") { nav.tab = Tab.SETTINGS } } }
+            else -> Empty("Noch keine Hefte", "Leg ein neues an oder öffne eine PDF.") } }
         if (hits.isNotEmpty()) { item(span = { GridItemSpan(maxLineSpan) }) { Tx("Auf Seiten gefunden", T.head) }
-            items(hits, key = { "h" + it.page.id }, span = { GridItemSpan(maxLineSpan) }) { h -> Row(Modifier.fillMaxWidth().clip(R16).background(C.surface).clickable { nav.openBook(h.book.id, h.page.id) }.padding(12.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) { Thumb(h.page, Modifier.width(52.dp)); Column { Tx(h.book.title + ", Seite " + h.n, T.strong, lines = 1); Tx(h.text, T.small, C.muted, lines = 2) } } } }
+            items(hits, key = { "h" + it.page.id }, span = { GridItemSpan(maxLineSpan) }) { h -> Row(Modifier.fillMaxWidth().clip(R16).background(C.surface).border(1.dp, C.line, R16).clickable { nav.openBook(h.book.id, h.page.id) }.padding(12.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) { Thumb(h.page, Modifier.width(52.dp)); Column { Tx(h.book.title + ", Seite " + h.n, T.strong, lines = 1); Tx(h.text, T.small, C.muted, lines = 2) } } } }
     }
-    if (new) NewBook(nav, s?.id ?: "") { new = false }; menu?.let { BookMenu(it, nav) { menu = null } }; edit?.let { SubjectSheet(it, nav) { edit = null } }
+    new?.let { NewBook(nav, it) { new = null } }; more?.let { BookMenu(it, nav) { more = null } }; edit?.let { SubjectSheet(it, nav) { edit = null } }; if (school) School(nav) { school = false }
     if (wipe) Ask("Papierkorb leeren?", "${books.size} Hefte werden endgültig gelöscht, auch auf deinen anderen Geräten.", "Endgültig löschen", true, { wipe = false }) { books.forEach { repo.deleteBook(it.id) } }
 }
+@Composable fun Line() = Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).height(1.dp).background(C.line))
+@Composable fun Pick(s: String, on: Boolean, edit: (() -> Unit)? = null, f: () -> Unit) = Row(Modifier.fillMaxWidth().clip(R12).background(if (on) C.surface2 else Color.Transparent).clickable(role = Role.Button, onClick = f).heightIn(min = 44.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) { Tx(s, T.strong, m = Modifier.weight(1f), lines = 1); if (edit != null) IBtn(I.pen, "$s bearbeiten", color = C.muted, f = edit) }
 
 @Composable fun Thumb(p: Page, m: Modifier = Modifier) {
     val d = App.it.prefs.darkPaper; val repo = App.it.repo; val v = maxOf(p.ts, repo.pageTs(p.id)); var b by remember(p.id, v, d) { mutableStateOf(repo.thumbNow(p.id, v, d)) }
@@ -235,9 +198,10 @@ private fun find(q: String): List<Hit> {
 @Composable private fun NewBook(nav: Nav, subject: String, close: () -> Unit) {
     val repo = App.it.repo; var t by remember { mutableStateOf("") }; var s by remember { mutableStateOf(subject) }; var p by remember { mutableStateOf(enumOr(App.it.prefs.paper, Paper.GRID)) }
     val go = { App.it.prefs.paper = p.name; val b = repo.newBook(t.trim().ifEmpty { repo.subject(s)?.name ?: "Neues Heft" }, s, p); close(); nav.openBook(b.id) }
-    Sheet("Neues Heft", close, 560.dp, { Btn("Heft anlegen", true, f = go) }) {
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> close(); if (u != null) nav.incoming = listOf(u) }
+    Sheet("Neues Heft", close, 560.dp, { Btn("PDF öffnen", icon = I.pdf) { pick.launch(arrayOf("application/pdf")) }; Btn("Heft anlegen", true, f = go) }) {
         Field(t, "Titel, zum Beispiel " + (repo.subject(s)?.name ?: "Analysis"), done = go) { t = it }
-        if (repo.subjects.isNotEmpty()) { Lbl("Fach"); Pills(listOf<Subject?>(null) + repo.subjects, repo.subject(s), { it?.name ?: "Keins" }, { it?.let { x -> Color(x.color) } }) { s = it?.id ?: "" } }
+        if (repo.subjects.isNotEmpty()) { Lbl("Fach"); Pills(listOf<Subject?>(null) + repo.subjects, repo.subject(s), { it?.name ?: "Keins" }) { s = it?.id ?: "" } }
         Lbl("Papier"); PaperPick(p) { p = it }
     }
 }
@@ -245,7 +209,7 @@ private fun find(q: String): List<Hit> {
 @Composable fun BookMenu(b: Book, nav: Nav, close: () -> Unit) {
     val repo = App.it.repo; var ed by remember { mutableStateOf(false) }; var t by remember { mutableStateOf(b.title) }; var s by remember { mutableStateOf(b.subject) }; var del by remember { mutableStateOf(false) }
     if (del) return Ask("Endgültig löschen?", "„${b.title}“ wird auf allen Geräten gelöscht. Das lässt sich nicht rückgängig machen.", "Endgültig löschen", true, close) { repo.deleteBook(b.id) }
-    if (ed) return Sheet("Heft bearbeiten", close, buttons = { Btn("Speichern", true) { repo.book(b.id)?.let { repo.putBook(it.copy(title = t.trim().ifEmpty { b.title }, subject = s)) }; close() } }) { Field(t, "Titel") { t = it }; if (repo.subjects.isNotEmpty()) { Lbl("Fach"); Pills(listOf<Subject?>(null) + repo.subjects, repo.subject(s), { it?.name ?: "Keins" }, { it?.let { x -> Color(x.color) } }) { s = it?.id ?: "" } } }
+    if (ed) return Sheet("Heft bearbeiten", close, buttons = { Btn("Speichern", true) { repo.book(b.id)?.let { repo.putBook(it.copy(title = t.trim().ifEmpty { b.title }, subject = s)) }; close() } }) { Field(t, "Titel") { t = it }; if (repo.subjects.isNotEmpty()) { Lbl("Fach"); Pills(listOf<Subject?>(null) + repo.subjects, repo.subject(s), { it?.name ?: "Keins" }) { s = it?.id ?: "" } } }
     Sheet(b.title, close, 400.dp) { Column {
         if (b.trash != 0L) { Item(I.undo, "Wiederherstellen") { repo.putBook(b.copy(trash = 0)); close() }; Item(I.trash, "Endgültig löschen", bad = true) { del = true } }
         else {
@@ -259,12 +223,11 @@ private fun find(q: String): List<Hit> {
 }
 
 @Composable fun SubjectSheet(s: Subject, nav: Nav, close: () -> Unit) {
-    val repo = App.it.repo; var n by remember { mutableStateOf(s.name) }; var c by remember { mutableStateOf(s.color) }; var u by remember { mutableStateOf(s.untis) }; var del by remember { mutableStateOf(false) }; val new = s.id.isEmpty()
-    if (del) return Ask("${s.name} löschen?", "Die Hefte bleiben erhalten und stehen dann ohne Fach unter „Alle Hefte“.", "Fach löschen", true, close) { repo.putSubject(s.copy(del = true)); repo.books.filter { it.subject == s.id }.forEach { repo.putBook(it.copy(subject = "")) }; if (nav.filter == s.id) nav.filter = "" }
-    val save = { if (n.isNotBlank()) { repo.putSubject(s.copy(id = s.id.ifEmpty { newId() }, name = n.trim(), color = c, untis = u.trim(), order = if (new) repo.subjects.size else s.order)); close() } }
+    val repo = App.it.repo; var n by remember { mutableStateOf(s.name) }; var u by remember { mutableStateOf(s.untis) }; var del by remember { mutableStateOf(false) }; val new = s.id.isEmpty()
+    if (del) return Ask("${s.name} löschen?", "Die Hefte bleiben erhalten und stehen dann ohne Fach unter „Alle Fächer“.", "Fach löschen", true, close) { repo.putSubject(s.copy(del = true)); repo.books.filter { it.subject == s.id }.forEach { repo.putBook(it.copy(subject = "")) }; if (nav.filter == s.id) nav.filter = "" }
+    val save = { if (n.isNotBlank()) { repo.putSubject(s.copy(id = s.id.ifEmpty { newId() }, name = n.trim(), untis = u.trim(), order = if (new) repo.subjects.size else s.order)); close() } }
     Sheet(if (new) "Neues Fach" else "Fach bearbeiten", close, buttons = { if (!new) Btn("Löschen", bad = true) { del = true }; Btn("Speichern", true, on = n.isNotBlank(), f = save) }) {
         Field(n, "Name", focus = new, done = save) { n = it }
-        Row(Modifier.horizontalScroll(rememberScrollState())) { SUBJECT_COLORS.forEach { x -> Dot(Color(x), x == c, 32.dp) { c = x } } }
         if (App.it.hub.untisOn) { Lbl("Kürzel in Untis, falls es anders heißt"); Field(u, "zum Beispiel M") { u = it } }
     }
 }
@@ -275,7 +238,7 @@ private fun find(q: String): List<Hit> {
     fun pages(u: List<Uri>): List<Page> = u.flatMap { x -> if (App.it.contentResolver.getType(x) == "application/pdf" || repo.nameOf(x).endsWith(".pdf", true)) repo.pdfPages(x) else listOf(repo.bitmapOf(x)?.let { b -> Page(paper = Paper.BLANK, images = listOf(repo.place(b, PAGE_H, .94f))) } ?: throw Exception("Das Bild lässt sich nicht lesen.")) }
     Sheet("Importieren", close, 520.dp, { Btn(if (to == null) "Als neues Heft" else "Anhängen", true) { val b = to; val title = t.trim().ifEmpty { "Import" }; close()
         nav.work("Wird importiert", { pages(l) }) { pg -> if (b == null) nav.openBook(repo.newBook(title, s, Paper.BLANK, pg).id) else { val sv = pg.map { repo.savePage(it) }; repo.book(b.id)?.let { repo.putBook(it.copy(pages = it.pages + sv.map { x -> x.id }), true) }; nav.openBook(b.id, sv.first().id) } } } }) {
-        Tx(if (l.size == 1) first else "${l.size} Dateien", color = C.muted); Lbl("Wohin"); Pills(listOf<Book?>(null) + repo.books.filter { it.trash == 0L }.sortedByDescending { it.edited }.take(10), to, { it?.title ?: "Neues Heft" }, { it?.let { b -> colorOf(repo.subject(b.subject)) } }) { to = it }
-        if (to == null) { Field(t, "Titel") { t = it }; if (repo.subjects.isNotEmpty()) { Lbl("Fach"); Pills(listOf<Subject?>(null) + repo.subjects, repo.subject(s), { it?.name ?: "Keins" }, { it?.let { x -> Color(x.color) } }) { s = it?.id ?: "" } } }
+        Tx(if (l.size == 1) first else "${l.size} Dateien", color = C.muted); Lbl("Wohin"); Pills(listOf<Book?>(null) + repo.books.filter { it.trash == 0L }.sortedByDescending { it.edited }.take(10), to, { it?.title ?: "Neues Heft" }) { to = it }
+        if (to == null) { Field(t, "Titel") { t = it }; if (repo.subjects.isNotEmpty()) { Lbl("Fach"); Pills(listOf<Subject?>(null) + repo.subjects, repo.subject(s), { it?.name ?: "Keins" }) { s = it?.id ?: "" } } }
     }
 }

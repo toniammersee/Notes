@@ -1,6 +1,7 @@
 package de.toniammersee.notes.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -21,7 +22,7 @@ private val HJ = listOf("12/1", "12/2", "13/1", "13/2")
     val repo = App.it.repo; var d by remember(App.it.hub.pulled) { mutableStateOf(repo.grades.load()) }; var edit by remember { mutableIntStateOf(-2) }; var opt by remember { mutableStateOf(false) }
     fun save(n: GradeData) { d = n; repo.grades.save(n); App.it.prefs.sp.edit().putLong("gradesTs", System.currentTimeMillis()).apply(); repo.onChange() }
     val r = Grades.compute(d)
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = if (wide) 32.dp else 18.dp, vertical = if (wide) 26.dp else 14.dp), Arrangement.spacedBy(18.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = if (wide) 40.dp else 18.dp, vertical = if (wide) 26.dp else 14.dp), Arrangement.spacedBy(18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) { Tx("Noten", T.title, m = Modifier.weight(1f)); IBtn(I.gear, "Berechnung einstellen", color = C.muted) { opt = true }; Btn("Fach", icon = I.plus) { edit = -1 } }
         if (r.entered > 0) CardBox(Modifier.fillMaxWidth()) {
             Row(horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -48,7 +49,7 @@ private val HJ = listOf("12/1", "12/2", "13/1", "13/2")
 }
 @Composable private fun Num(s: String, down: () -> Unit, up: () -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) { IBtn(I.minus, "Weniger", f = down); Tx(s, T.head.copy(textAlign = TextAlign.Center), m = Modifier.width(84.dp)); IBtn(I.plus, "Mehr", f = up) }
 @OptIn(ExperimentalLayoutApi::class)
-@Composable private fun Points(v: Int, f: (Int) -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { (0..15).forEach { p -> Box(Modifier.size(44.dp).clip(R12).background(if (p == v) C.accent else C.surface2).clickable { f(if (p == v) -1 else p) }, Alignment.Center) { Tx("$p", T.strong, if (p == v) C.accentFg else C.fg) } } }
+@Composable private fun Points(v: Int, f: (Int) -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { (0..15).forEach { p -> Box(Modifier.size(44.dp).clip(R12).background(if (p == v) C.accent else Color.Transparent).border(1.dp, if (p == v) C.accent else C.line, R12).clickable { f(if (p == v) -1 else p) }, Alignment.Center) { Tx("$p", T.strong, if (p == v) C.accentFg else C.fg) } } }
 
 @Composable private fun GradeSheet(s: GradeSubject?, kw: Int, close: () -> Unit, save: (GradeSubject?) -> Unit) {
     var x by remember { mutableStateOf(s ?: GradeSubject("")) }; var h by remember { mutableIntStateOf((0..3).lastOrNull { x.effective(it, kw) >= 0 } ?: 0) }; var type by remember { mutableIntStateOf(0) }

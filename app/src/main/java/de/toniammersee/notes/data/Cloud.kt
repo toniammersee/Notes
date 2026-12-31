@@ -96,7 +96,6 @@ class Cloud(private val prefs: Prefs, private val host: String = "https://firest
     }
     /** Zuordnung Teil -> Revision aus dem Kopfdokument von Upcurve */
     fun head(): Map<String, String> { val c = call("/users/$uid/gt/head")?.optJSONObject("fields")?.optJSONObject("chunks")?.optJSONObject("mapValue")?.optJSONObject("fields") ?: return emptyMap(); return c.keys().asSequence().associateWith { c.getJSONObject(it).optString("stringValue") } }
-    fun pub(): Map<String, Int> { val f = call("/pub/$uid")?.optJSONObject("fields") ?: return emptyMap(); return listOf("lv", "st").associateWith { f.optJSONObject(it)?.optString("integerValue")?.toIntOrNull() ?: 0 } }
 
     override fun commit(w: List<Write>) {
         guard(w); val u = uid ?: throw CloudError("Nicht angemeldet.", auth = true)

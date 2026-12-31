@@ -46,7 +46,6 @@ class Prefs(ctx: Context) {
     var penSeen by b("penSeen", false)
     var holdShape by b("holdShape", true)
     var paper by s("paper", Paper.GRID.name)
-    var hamster by b("hamster", true)
     var ocr by b("ocr", false)
     var recordHint by b("recordHint", false)
 
@@ -67,6 +66,14 @@ class Prefs(ctx: Context) {
     private var cols by s("cols", "")
     var pens: List<Pen> get() = favs.split(";").mapNotNull { Pen.parse(it) }; set(v) { favs = v.take(8).joinToString(";") }
     var colors: List<Int> get() = cols.split(",").mapNotNull { it.toIntOrNull() }; set(v) { cols = v.takeLast(12).joinToString(",") }
+
+    /** Die drei Farben in der Werkzeugzeile. Eine neue Farbe ersetzt die gerade gewählte. */
+    private var quickPen by s("quickPen", ""); private var quickMark by s("quickMark", "")
+    fun quick(): List<Int> { val m = tool == Tool.MARKER.name; val l = (if (m) quickMark else quickPen).split(",").mapNotNull { it.toIntOrNull() }.takeIf { it.size == 3 } ?: (if (m) MARK_COLORS else PEN_COLORS).take(3); val c = if (m) markColor else penColor; return if (c in l) l else l.take(2) + c }
+    fun color(c: Int) {
+        val m = tool == Tool.MARKER.name; val old = if (m) markColor else penColor; val l = quick(); val n = (if (c in l) l else l.map { if (it == old) c else it }).joinToString(",")
+        if (m) { quickMark = n; markColor = c } else { quickPen = n; penColor = c }; if (c !in colors && c !in PEN_COLORS && c !in MARK_COLORS) colors += c
+    }
 
     var planer by s("planer", "")
     var untis by s("untis", "")

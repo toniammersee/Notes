@@ -158,15 +158,15 @@ class Repo(val ctx: Context, root: File = File(ctx.filesDir, "notes")) {
     @Synchronized fun rawSubjects(l: List<Subject>) { allSubjects = l; saveIndex() }
     @Synchronized fun rawCards(l: List<Card>) { allCards = l; saveCards() }
 
-    private val thumbs = object : LruCache<String, Bitmap>(24 * 1024) { override fun sizeOf(k: String, v: Bitmap) = v.byteCount / 1024 }
+    private val thumbs = object : LruCache<String, Bitmap>(64 * 1024) { override fun sizeOf(k: String, v: Bitmap) = v.byteCount / 1024 }
     private val thumbDraw = PageRenderer(files)
     fun thumbNow(p: String, ts: Long, dark: Boolean): Bitmap? = thumbs.get("$p-$ts-$dark")
     /** Kleine Vorschau; im Hintergrund aufrufen. */
     fun thumb(p: Page, dark: Boolean): Bitmap {
         val k = "${p.id}-${p.ts}-$dark"; thumbs.get(k)?.let { return it }
-        val f = File(thumbDir, "$k.jpg")
-        val b = (if (f.exists()) BitmapFactory.decodeFile(f.path) else null) ?: synchronized(thumbDraw) { thumbDraw.bitmap(p, dark, 320) }.also { b ->
-            thumbDir.listFiles { x -> x.name.startsWith(p.id + "-") && x.name.endsWith("-$dark.jpg") }?.forEach { it.delete() }
+        val f = File(thumbDir, "$k-b.jpg")
+        val b = (if (f.exists()) BitmapFactory.decodeFile(f.path) else null) ?: synchronized(thumbDraw) { thumbDraw.bitmap(p, dark, 560) }.also { b ->
+            thumbDir.listFiles { x -> x.name.startsWith(p.id + "-") && (x.name.endsWith("-$dark-b.jpg") || x.name.endsWith("-$dark.jpg")) }?.forEach { it.delete() }
             runCatching { f.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 85, it) } }
         }
         thumbs.put(k, b); return b

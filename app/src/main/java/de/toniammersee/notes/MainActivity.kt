@@ -62,7 +62,7 @@ class MainActivity : ComponentActivity() {
     // Uhrzeit und Akku bleiben auch im hellen Design lesbar
     LaunchedEffect(dark) { act?.window?.let { w -> WindowCompat.getInsetsController(w, w.decorView).run { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark } } }
     Box(Modifier.fillMaxSize().background(C.bg)) {
-        BackHandler(nav.open.isEmpty() && nav.tab != Tab.START) { nav.tab = Tab.START }
+        BackHandler(nav.open.isEmpty() && (nav.tab != Tab.BOOKS || nav.filter.isNotEmpty() || nav.query.isNotEmpty())) { nav.show("") }
         if (nav.open.isEmpty()) Shell(nav) else key(nav.open.first()) { Editor(nav) }
         Incoming(nav); nav.homework?.let { Homework(it) { nav.homework = null } }
         if (nav.busy.isNotEmpty()) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .55f)).clickable(enabled = true, onClick = {}), Alignment.Center) { Row(Modifier.clip(R16).background(C.surface).padding(22.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(24.dp), C.accent, 3.dp); Tx(nav.busy, T.strong) } }

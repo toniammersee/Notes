@@ -86,8 +86,7 @@ class Hub(private val app: Application, private val repo: Repo, private val pref
 
     private suspend fun loadPlaner() {
         val ev = cloud.get("c_planer_events"); val ta = cloud.get("c_planer_tasks")
-        val ham = if (System.currentTimeMillis() - prefs.sp.getLong("hamAt", 0) > 36e5 || linked.hamster == null) runCatching { Planer.hamster(cloud.get("c_core"), cloud.pub()) }.getOrNull().also { prefs.sp.edit().putLong("hamAt", System.currentTimeMillis()).apply() } else null
-        withContext(Dispatchers.Main) { keep(Linked(Planer.exams(ev?.r.orEmpty(), LocalDate.now()), Planer.tasks(ta?.r.orEmpty()), ham ?: linked.hamster)) }
+        withContext(Dispatchers.Main) { keep(Linked(Planer.exams(ev?.r.orEmpty(), LocalDate.now()), Planer.tasks(ta?.r.orEmpty()))) }
     }
     private fun keep(l: Linked) { linked = l; prefs.planer = l.json() }
 

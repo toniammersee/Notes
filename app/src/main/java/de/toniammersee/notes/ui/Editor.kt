@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -47,7 +48,7 @@ import kotlinx.coroutines.withContext
 object Clip { var sel by mutableStateOf<Sel?>(null); var front by mutableStateOf<String?>(null) }
 
 class PaneState(val id: String, val st: EditorState) { var view: InkView? by mutableStateOf(null) }
-enum class Panel { PEN, INSERT, MORE, PAGES, AUDIO, PAPER, TABLE, FORMULA, GRAPH, CALC, NAME, SPLIT, COLOR, CARD, WIPE }
+enum class Panel { PEN, SHAPE, ERASER, SEL, INSERT, MORE, PAGE, PAGES, AUDIO, PAPER, TABLE, FORMULA, GRAPH, CALC, NAME, SPLIT, COLOR, CARD, WIPE }
 class TextAt(val page: String, val x: Float, val y: Float, val t: TextBox?)
 
 @Composable fun Editor(nav: Nav) = BoxWithConstraints(Modifier.fillMaxSize().background(C.bg)) {
@@ -75,26 +76,52 @@ class TextAt(val page: String, val x: Float, val y: Float, val t: TextBox?)
     fun record() { val b = book ?: return; runCatching { Audio.record(App.it, File(repo.audioDir, b.id)) }.onFailure { hub.toast = it.message!! }; panel = null }
     val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) record() else hub.toast = "Ohne Mikrofon-Erlaubnis geht keine Aufnahme. Du kannst sie in den Android-Einstellungen geben." }
 
+    val done = { panel = null }
+    val use = { t: Tool -> prefs.tool = t.name; if (t != Tool.LASSO) st?.sel = null }
     val tools: @Composable () -> Unit = {
-        listOf(Triple(Tool.PEN, I.pen, "Stift"), Triple(Tool.MARKER, I.marker, "Marker"), Triple(Tool.ERASER, I.eraser, "Radierer"), Triple(Tool.LASSO, I.lasso, "Auswählen"), Triple(Tool.SHAPE, I.shape, "Formen"), Triple(Tool.TEXT, I.text, "Text"), Triple(Tool.LASER, I.laser, "Laserpointer")).forEach { (t, i, n) ->
-            IBtn(i, n, prefs.tool == t.name) { if (prefs.tool == t.name && t in listOf(Tool.PEN, Tool.MARKER, Tool.SHAPE)) panel = Panel.PEN else { prefs.tool = t.name; if (t != Tool.LASSO) st?.sel = null } } }
-        if (!prefs.penOnly) IBtn(I.hand, "Blättern", prefs.tool == Tool.HAND.name) { prefs.tool = Tool.HAND.name }
+        listOf(Triple(Tool.PEN, I.pen, "Stift"), Triple(Tool.MARKER, I.marker, "Marker"), Triple(Tool.ERASER, I.eraser, "Radierer"), Triple(Tool.LASSO, I.lasso, "Auswählen"), Triple(Tool.TEXT, I.text, "Text"), Triple(Tool.SHAPE, I.shape, "Formen"), Triple(Tool.LASER, I.laser, "Laserpointer"), Triple(Tool.HAND, I.hand, "Blättern")).forEach { (t, i, n) ->
+            // Formen und Laser stehen nur in der Zeile, solange sie benutzt werden; Blättern nur ohne Stift
+            val on = prefs.tool == t.name; if (on || t !in listOf(Tool.SHAPE, Tool.LASER) && (t != Tool.HAND || !prefs.penOnly)) IBtn(i, n, on, color = C.muted, size = 42.dp) { if (on && t in listOf(Tool.PEN, Tool.MARKER, Tool.SHAPE)) panel = Panel.PEN else if (on && t == Tool.ERASER) panel = Panel.ERASER else use(t) } }
     }
+    val options: @Composable () -> Unit = { Options(st, prefs, wide, panel, { panel = it }, ::paste) { ocr = it } }
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
-        Row(Modifier.fillMaxWidth().background(C.surface).padding(horizontal = 6.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-            IBtn(I.back, "Zurück", f = { close() })
-            Column(Modifier.weight(1f).clip(R12).clickable { panel = Panel.NAME }.padding(horizontal = 8.dp, vertical = 4.dp)) { Tx(book?.title ?: "", T.strong, lines = 1); Tx(if (st == null) "" else "Seite ${(v?.cur ?: 0) + 1} von ${st.pages.size}", T.small, C.muted, lines = 1) }
-            if (wide) { tools(); Spacer(Modifier.weight(.12f)); IBtn(I.ruler, "Geodreieck", v?.rulerOn == true) { v?.toggleRuler() }; IBtn(I.plus, "Einfügen") { panel = Panel.INSERT }; Spacer(Modifier.weight(.12f)) }
-            if (Audio.recording != null) RecChip { Audio.stopRecord(App.it); hub.toast = "Aufnahme gespeichert" }
-            IBtn(I.undo, "Rückgängig", on = (st?.undoN ?: 0) > 0) { st?.undo() }; IBtn(I.redo, "Wiederholen", on = (st?.redoN ?: 0) > 0) { st?.redo() }
-            if (wide && Audio.recording == null) IBtn(I.mic, "Aufnahmen") { panel = Panel.AUDIO }
-            if (wide) IBtn(I.split, "Zweites Heft daneben", ids.size > 1) { if (ids.size > 1) { panes[1 - active]?.st?.save(); nav.open.removeAt(1 - active); panes.clear(); active = 0 } else panel = Panel.SPLIT }
-            IBtn(I.pages, "Seitenübersicht") { panel = Panel.PAGES }; IBtn(I.more, "Mehr") { panel = Panel.MORE }
+        BoxWithConstraints(Modifier.fillMaxWidth().background(C.bg)) { val mid = maxWidth >= 1000.dp
+            Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    IBtn(I.back, "Zurück", f = close)
+                    // Hochkant auf dem Tablet geht der Platz an die Werkzeuge
+                    if (mid || !wide) Box(Modifier.weight(1f, false).clip(R12).clickable(role = Role.Button) { panel = Panel.NAME }.heightIn(min = 44.dp).padding(horizontal = 8.dp), Alignment.CenterStart) { Tx(book?.title ?: "", T.strong, lines = 1) }
+                    if (st != null) Box(Modifier.clip(R12).clickable(role = Role.Button) { panel = Panel.PAGES }.semantics { contentDescription = "Seitenübersicht" }.heightIn(min = 44.dp).padding(horizontal = 8.dp), Alignment.Center) { Tx("${(v?.cur ?: 0) + 1}/${st.pages.size}", T.small, C.muted, lines = 1) }
+                }
+                if (wide) { tools(); Sep(); Row(Modifier.widthIn(min = 190.dp), verticalAlignment = Alignment.CenterVertically) { options() } }
+                Row(if (mid) Modifier.weight(1f) else Modifier, Arrangement.End, Alignment.CenterVertically) {
+                    if (Audio.recording != null) RecChip { Audio.stopRecord(App.it); hub.toast = "Aufnahme gespeichert" }
+                    IBtn(I.undo, "Rückgängig", on = (st?.undoN ?: 0) > 0) { st?.undo() }; IBtn(I.redo, "Wiederholen", on = (st?.redoN ?: 0) > 0) { st?.redo() }
+                    Box { IBtn(I.plus, "Einfügen") { panel = Panel.INSERT }
+                        Drop(panel == Panel.INSERT, done, 280.dp) {
+                            Item(I.pages, "Neue Seite") { done(); newPage(v?.cur ?: 0) }; if (Clip.sel != null) Item(I.copy, "Kopiertes einfügen") { done(); paste() }; Line()
+                            Item(I.shape, "Formen") { done(); use(Tool.SHAPE) }; Item(I.table, "Tabelle") { panel = Panel.TABLE }
+                            Item(I.camera, "Blatt oder Tafel scannen") { done(); val u = FileProvider.getUriForFile(App.it, App.it.packageName + ".files", File(shareDir(), "foto.jpg")); shot = u; runCatching { cam.launch(u) }.onFailure { hub.toast = "Keine Kamera-App gefunden." } }
+                            Item(I.image, "Bild") { done(); pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }; Item(I.pdf, "PDF-Seiten") { done(); pdf.launch(arrayOf("application/pdf")) }; Line()
+                            Item(I.formula, "Formel") { panel = Panel.FORMULA }; Item(I.graph, "Funktionsgraph") { panel = Panel.GRAPH }; Item(I.calc, "Taschenrechner") { panel = Panel.CALC }
+                        } }
+                    Box { IBtn(I.more, "Mehr") { panel = Panel.MORE }
+                        Drop(panel == Panel.MORE, done, 280.dp) {
+                            Item(I.ruler, if (v?.rulerOn == true) "Geodreieck weglegen" else "Geodreieck") { done(); v?.toggleRuler() }; Item(I.laser, "Laserpointer") { done(); use(Tool.LASER) }
+                            if (Audio.recording == null) Item(I.mic, "Aufnahmen") { panel = Panel.AUDIO }
+                            if (wide) Item(I.split, if (ids.size > 1) "Zweites Heft schließen" else "Zweites Heft daneben") { if (ids.size > 1) { done(); panes[1 - active]?.st?.save(); nav.open.removeAt(1 - active); panes.clear(); active = 0 } else panel = Panel.SPLIT }
+                            Item(I.check, "Hausaufgabe eintragen") { done(); nav.homework = book?.subject ?: "" }; Line()
+                            Item(I.book, "Diese Seite …") { panel = Panel.PAGE }; if (book != null && st != null) Item(I.share, "Heft als PDF teilen") { done(); nav.sharePdf(book.title, st.pages) }; Line()
+                            Item(I.moon, if (prefs.darkPaper) "Helles Papier" else "Dunkles Papier") { done(); prefs.darkPaper = !prefs.darkPaper }
+                            Item(I.hand, if (prefs.penOnly) "Mit dem Finger schreiben" else "Nur mit dem Stift schreiben") { done(); prefs.penOnly = !prefs.penOnly; prefs.penSeen = true; if (prefs.tool == Tool.HAND.name) prefs.tool = Tool.PEN.name }
+                        } }
+                }
+            }
         }
-        if (wide) Strip(st, prefs, { panel = it }, ::paste) { ocr = it }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(C.line))
         Row(Modifier.weight(1f).fillMaxWidth()) {
             shown.forEach { k -> val id = ids.getOrNull(k) ?: return@forEach
-                if (k == 1 && shown.size > 1) Box(Modifier.width(3.dp).fillMaxHeight().background(C.line))
+                if (k == 1 && shown.size > 1) Box(Modifier.width(1.dp).fillMaxHeight().background(C.line))
                 key(id, k) { Box(Modifier.weight(1f).fillMaxHeight()) {
                     var ps by remember { mutableStateOf<PaneState?>(null) }
                     LaunchedEffect(Unit) {
@@ -103,29 +130,19 @@ class TextAt(val page: String, val x: Float, val y: Float, val t: TextBox?)
                         ps = PaneState(id, s).also { panes[k] = it }
                     }
                     ps?.let { q -> Pane(q, nav, { active = k }, { text = it }, { newPage(q.st.pages.size - 1) }) }
-                    if (shown.size > 1 && active == k) Box(Modifier.fillMaxWidth().height(3.dp).background(C.accent))
+                    if (shown.size > 1 && active == k) Box(Modifier.fillMaxWidth().height(2.dp).background(C.accent))
                 } } }
         }
         if (Audio.playing != null) PlayBar()
-        if (!wide) { Strip(st, prefs, { panel = it }, ::paste) { ocr = it }
-            Row(Modifier.fillMaxWidth().background(C.surface).horizontalScroll(rememberScrollState()).padding(6.dp), Arrangement.Center) { tools(); IBtn(I.ruler, "Geodreieck", v?.rulerOn == true) { v?.toggleRuler() }; IBtn(I.plus, "Einfügen") { panel = Panel.INSERT }; if (Audio.recording == null) IBtn(I.mic, "Aufnahmen") { panel = Panel.AUDIO } } }
+        if (!wide) { Box(Modifier.fillMaxWidth().height(1.dp).background(C.line)); Row(Modifier.fillMaxWidth().background(C.bg).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 5.dp), Arrangement.Center, Alignment.CenterVertically) { tools(); Sep(); options() } }
     }
 
-    val done = { panel = null }
     if (st != null && page != null && book != null) when (panel) {
-        Panel.PEN -> PenSheet(prefs, done); Panel.COLOR -> ColorSheet(st.sel?.strokes?.firstOrNull()?.color ?: prefs.penColor, done) { if (st.sel != null) st.recolor(it) else setColor(prefs, it) }
-        Panel.INSERT -> Sheet("Einfügen", done, 420.dp) { Column {
-            Item(I.camera, "Tafelbild oder Blatt scannen", "Schneidet zu und entfernt Schatten") { done(); val u = FileProvider.getUriForFile(App.it, App.it.packageName + ".files", File(shareDir(), "foto.jpg")); shot = u; runCatching { cam.launch(u) }.onFailure { hub.toast = "Keine Kamera-App gefunden." } }
-            Item(I.image, "Bild") { done(); pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }; Item(I.pdf, "PDF-Seiten", "Kommen hinter diese Seite") { done(); pdf.launch(arrayOf("application/pdf")) }
-            if (Clip.sel != null) Item(I.copy, "Kopiertes einfügen") { done(); paste() }
-            Item(I.table, "Tabelle") { panel = Panel.TABLE }; Item(I.formula, "Formel") { panel = Panel.FORMULA }; Item(I.graph, "Funktionsgraph", "Mit Nullstellen, Extrem- und Wendepunkten") { panel = Panel.GRAPH }; Item(I.calc, "Taschenrechner") { panel = Panel.CALC }
-        } }
-        Panel.MORE -> Sheet("Seite ${(v?.cur ?: 0) + 1}", done, 420.dp) { Column {
-            Item(I.plus, "Neue Seite dahinter") { done(); newPage(v?.cur ?: 0) }; if (page.pdf == null) Item(I.book, "Papier ändern") { panel = Panel.PAPER }
+        Panel.COLOR -> ColorSheet(st.sel?.strokes?.firstOrNull()?.color ?: prefs.penColor, done) { if (st.sel != null) st.recolor(it) else prefs.color(it) }
+        Panel.PAGE -> Sheet("Seite ${(v?.cur ?: 0) + 1}", done, 400.dp) { Column {
             Item(if (page.mark) I.markOn else I.mark, if (page.mark) "Lesezeichen entfernen" else "Lesezeichen setzen") { done(); st.edit(page.id) { it.copy(mark = !it.mark) } }
-            Item(I.image, "Seite als Bild teilen") { done(); nav.work("Bild wird erstellt", { val f = File(shareDir(), fileName(book.title) + ".png"); val b = PageRenderer(repo.files).bitmap(page, false, 2000); f.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }; f }) { shareFile(it, "image/png") } }
-            Item(I.share, "Heft als PDF teilen") { done(); nav.sharePdf(book.title, st.pages) }; Item(I.check, "Hausaufgabe eintragen", "Landet im Planer") { done(); nav.homework = book.subject }
-            Item(I.moon, if (prefs.darkPaper) "Helles Papier" else "Dunkles Papier") { done(); prefs.darkPaper = !prefs.darkPaper }; Item(I.hand, if (prefs.penOnly) "Mit dem Finger schreiben" else "Nur mit dem Stift schreiben") { done(); prefs.penOnly = !prefs.penOnly; prefs.penSeen = true; if (prefs.tool == Tool.HAND.name) prefs.tool = Tool.PEN.name }
+            if (page.pdf == null) Item(I.book, "Papier ändern") { panel = Panel.PAPER }
+            Item(I.image, "Als Bild teilen") { done(); nav.work("Bild wird erstellt", { val f = File(shareDir(), fileName(book.title) + ".png"); val b = PageRenderer(repo.files).bitmap(page, false, 2000); f.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }; f }) { shareFile(it, "image/png") } }
             Item(I.eraser, "Seite leeren", bad = true) { panel = Panel.WIPE }; Item(I.trash, "Seite löschen", bad = true) { done(); st.removePages(setOf(page.id)); hub.toast = "Seite gelöscht. Mit Rückgängig kommt sie wieder." }
         } }
         Panel.WIPE -> Ask("Seite leeren?", "Alles auf dieser Seite wird entfernt. Mit Rückgängig kommt es wieder.", "Leeren", true, done) { st.sel = null; st.edit(page.id) { it.copy(strokes = emptyList(), texts = emptyList(), images = emptyList()) } }
@@ -135,9 +152,9 @@ class TextAt(val page: String, val x: Float, val y: Float, val t: TextBox?)
         Panel.TABLE -> TableSheet(done) { r, k -> insert(table(r, k, 0xFF111111.toInt())) }; Panel.FORMULA -> FormulaSheet(done) { insert(it, .4f) }; Panel.GRAPH -> GraphSheet(done) { insert(it) }
         Panel.CALC -> CalcSheet(done) { s -> insert(Insert(emptyList(), listOf(TextBox(s, 120f, 0f, 30f, prefs.penColor)))) }
         Panel.NAME -> { st.save(); BookMenu(repo.book(book.id)!!, nav, done) }
-        Panel.SPLIT -> Sheet("Daneben öffnen", done, 460.dp) { Column { repo.books.filter { it.trash == 0L }.sortedByDescending { it.edited }.take(30).forEach { b -> Row(Modifier.fillMaxWidth().clip(R12).clickable { done(); nav.open += b.id }.padding(10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { Box(Modifier.size(14.dp, 20.dp).clip(RoundedCornerShape(3.dp)).background(colorOf(repo.subject(b.subject)))); Tx(b.title, T.strong, m = Modifier.weight(1f), lines = 1); Tx(if (b.id == book.id) "Dieses Heft" else ago(b.edited), T.small, C.muted) } } } }
+        Panel.SPLIT -> Sheet("Daneben öffnen", done, 460.dp) { Column { repo.books.filter { it.trash == 0L }.sortedByDescending { it.edited }.take(30).forEach { b -> Row(Modifier.fillMaxWidth().clip(R12).clickable { done(); nav.open += b.id }.padding(10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { Tx(b.title, T.strong, m = Modifier.weight(1f), lines = 1); Tx(if (b.id == book.id) "Dieses Heft" else ago(b.edited), T.small, C.muted) } } } }
         Panel.CARD -> st.sel?.let { s -> CardFrom(s, st, book, done) } ?: done()
-        null -> {}
+        else -> {}
     }
     text?.let { t -> TextSheet(t, prefs, { text = null }) { n -> text = null; st?.edit(t.page) { p -> p.copy(texts = if (t.t == null) p.texts + listOfNotNull(n) else p.texts.mapNotNull { if (it == t.t) n else it }) } } }
     scan?.let { ScanSheet(it, { scan = null }) { b, whole -> scan = null; if (!whole) insert(b) else { val at = (v?.cur ?: 0) + 1; nav.work("Seite wird angelegt", { Page(paper = Paper.BLANK, images = listOf(repo.place(b, PAGE_H, .96f))) }) { st?.addPages(at, listOf(it)); v?.post { v.goTo(at) } } } } }
@@ -155,49 +172,48 @@ class TextAt(val page: String, val x: Float, val y: Float, val t: TextBox?)
     }
 }
 
-// ------------------------------------------------------------------------------------------ Leiste unter den Werkzeugen
-fun setColor(p: Prefs, c: Int) { if (p.tool == Tool.MARKER.name) p.markColor = c else p.penColor = c; if (c !in p.colors && c !in Prefs.PEN_COLORS && c !in Prefs.MARK_COLORS) p.colors += c }
-
-@Composable private fun Strip(st: EditorState?, prefs: Prefs, open: (Panel) -> Unit, paste: () -> Unit, toText: (Pair<Sel, String>) -> Unit) {
-    val sel = st?.sel; val hub = App.it.hub
-    Row(Modifier.fillMaxWidth().background(C.surface).padding(bottom = 5.dp).horizontalScroll(rememberScrollState()).heightIn(min = 46.dp).padding(horizontal = 12.dp), Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
-        if (sel != null) {
-            if (Clip.front != null) Pill("Als Rückseite nehmen", true, icon = I.cards) { open(Panel.CARD) } else Pill("Karteikarte", false, icon = I.cards) { open(Panel.CARD) }
-            Pill("Kopieren", false, icon = I.copy) { Clip.sel = sel; hub.toast = "Kopiert" }; Pill("Doppeln", false, icon = I.plus) { st.duplicate() }
-            if (sel.images.isEmpty()) Pill("Farbe", false, icon = I.palette) { open(Panel.COLOR) }
-            if (sel.strokes.isNotEmpty()) {
-                Pill("In Text", false, icon = I.text) { hub.toast = "Handschrift wird gelesen"; hub.scope.launchSafe { val t = if (Ocr.prepare()) withContext(Dispatchers.Default) { Ocr.ink(sel.strokes) } else null; if (t.isNullOrBlank()) hub.toast = if (Ocr.state == Ocr.State.FAILED) "Das Sprachmodell ließ sich nicht laden. Beim ersten Mal brauchst du Internet." else "Hier wurde kein Text erkannt." else { hub.toast = ""; toText(sel to t) } } }
-                Pill("Glätten", false, icon = I.wave) { st.replace(sel, Sel(sel.page, sel.strokes.map { it.smoothed() }, sel.texts, sel.images)) }
-                Pill("Gerade ausrichten", false) { val a = lineAngle(sel.strokes); if (a == null || kotlin.math.abs(a) < .003f) hub.toast = "Das steht schon gerade." else st.replace(sel, sel.moved(Xf(sel.box.cx, sel.box.cy, angle = -a))) }
-            }
-            Pill("Als Bild teilen", false, icon = I.share) { st.page(sel.page)?.let { p -> hub.scope.launchSafe { val f = withContext(Dispatchers.IO) { File(shareDir(), "Ausschnitt.png").also { f -> f.outputStream().use { PageRenderer(App.it.repo.files).snippet(p, sel.box, 1600).compress(Bitmap.CompressFormat.PNG, 100, it) } } }; shareFile(f, "image/png") } } }
-            Pill("Löschen", false, icon = I.trash) { st.delete() }; return@Row
+// ------------------------------------------------------------------------------------------ Rechts neben den Werkzeugen
+/** Nur das, was zum gewählten Werkzeug oder zur Auswahl gehört. Alles Weitere steckt im Fenster darunter. */
+@Composable private fun Options(st: EditorState?, prefs: Prefs, wide: Boolean, panel: Panel?, open: (Panel?) -> Unit, paste: () -> Unit, toText: (Pair<Sel, String>) -> Unit) {
+    val sel = st?.sel; val hub = App.it.hub; val done = { open(null) }
+    if (sel != null) {
+        val copy = { Clip.sel = sel; hub.toast = "Kopiert" }
+        if (wide) { if (sel.images.isEmpty()) IBtn(I.palette, "Farbe") { open(Panel.COLOR) }; IBtn(I.copy, "Kopieren", f = copy) }
+        IBtn(I.trash, "Löschen") { st.delete() }
+        Box { IBtn(I.down, "Mehr zur Auswahl") { open(Panel.SEL) }
+            Drop(panel == Panel.SEL, done, 250.dp) {
+                Item(I.cards, if (Clip.front != null) "Als Rückseite nehmen" else "Karteikarte") { open(Panel.CARD) }
+                if (!wide) { if (sel.images.isEmpty()) Item(I.palette, "Farbe") { open(Panel.COLOR) }; Item(I.copy, "Kopieren") { done(); copy() } }
+                Item(I.plus, "Doppeln") { done(); st.duplicate() }
+                if (sel.strokes.isNotEmpty()) {
+                    Item(I.text, "In Text umwandeln") { done(); hub.toast = "Handschrift wird gelesen"; hub.scope.launchSafe { val t = if (Ocr.prepare()) withContext(Dispatchers.Default) { Ocr.ink(sel.strokes) } else null; if (t.isNullOrBlank()) hub.toast = if (Ocr.state == Ocr.State.FAILED) "Das Sprachmodell ließ sich nicht laden. Beim ersten Mal brauchst du Internet." else "Hier wurde kein Text erkannt." else { hub.toast = ""; toText(sel to t) } } }
+                    Item(I.wave, "Glätten") { done(); st.replace(sel, Sel(sel.page, sel.strokes.map { it.smoothed() }, sel.texts, sel.images)) }
+                    Item(I.minus, "Gerade ausrichten") { done(); val a = lineAngle(sel.strokes); if (a == null || kotlin.math.abs(a) < .003f) hub.toast = "Das steht schon gerade." else st.replace(sel, sel.moved(Xf(sel.box.cx, sel.box.cy, angle = -a))) }
+                }
+                Item(I.share, "Als Bild teilen") { done(); st.page(sel.page)?.let { p -> hub.scope.launchSafe { val f = withContext(Dispatchers.IO) { File(shareDir(), "Ausschnitt.png").also { f -> f.outputStream().use { PageRenderer(App.it.repo.files).snippet(p, sel.box, 1600).compress(Bitmap.CompressFormat.PNG, 100, it) } } }; shareFile(f, "image/png") } } }
+            } }
+        return
+    }
+    when (val tool = enumOr(prefs.tool, Tool.PEN)) {
+        Tool.PEN, Tool.SHAPE, Tool.MARKER -> { val mark = tool == Tool.MARKER; val cur = if (mark) prefs.markColor else prefs.penColor
+            if (tool == Tool.SHAPE) Box { Flat(enumOr(prefs.shape, Shape.LINE).label, "Form wählen") { open(Panel.SHAPE) }; Drop(panel == Panel.SHAPE, done, 200.dp) { Shape.entries.forEach { x -> Pick(x.label, prefs.shape == x.name) { prefs.shape = x.name; done() } } } }
+            if (wide) prefs.quick().forEach { x -> Dot(Color(x), cur == x, 22.dp, if (mark) "Markerfarbe" else "Stiftfarbe") { prefs.color(x) } }
+            Box { if (wide) Flat(mm(if (mark) prefs.markWidth * Prefs.MARK_FACTOR else prefs.penWidth), "Stift einstellen") { open(Panel.PEN) } else Dot(Color(cur), false, 24.dp, "Stift einstellen") { open(Panel.PEN) }
+                Drop(panel == Panel.PEN, done, 288.dp, 6.dp) { PenPanel(prefs) { open(Panel.COLOR) } } }
         }
-        when (enumOr(prefs.tool, Tool.PEN)) {
-            Tool.PEN, Tool.SHAPE -> {
-                if (prefs.tool == Tool.SHAPE.name) { Shape.entries.forEach { s -> Pill(s.label, prefs.shape == s.name) { prefs.shape = s.name } }; Sep() }
-                (Prefs.PEN_COLORS + prefs.colors.takeLast(4)).distinct().forEach { x -> Dot(Color(x), prefs.penColor == x, label = "Stiftfarbe") { prefs.penColor = x } }; IBtn(I.palette, "Eigene Farbe", color = C.muted) { open(Panel.COLOR) }; Sep()
-                listOf(2f, 3f, 5f, 8f).forEach { w -> Width(w, prefs.penWidth == w) { prefs.penWidth = w } }; Sep()
-                val k = enumOr(prefs.penKind, PenKind.FOUNTAIN); Pill(if (prefs.penDash > 0) listOf("", "Gestrichelt", "Gepunktet")[prefs.penDash] else k.label, false, icon = I.gear) { open(Panel.PEN) }
-                prefs.pens.forEach { p -> FavPen(p, prefs) }
-            }
-            Tool.MARKER -> { (Prefs.MARK_COLORS + prefs.colors.takeLast(3)).distinct().forEach { x -> Dot(Color(x), prefs.markColor == x, label = "Markerfarbe") { prefs.markColor = x } }; IBtn(I.palette, "Eigene Farbe", color = C.muted) { open(Panel.COLOR) }; Sep(); listOf("Schmal" to 8f, "Normal" to 14f, "Breit" to 24f).forEach { (n, w) -> Pill(n, prefs.markWidth == w) { prefs.markWidth = w } }; IBtn(I.gear, "Marker einstellen", color = C.muted) { open(Panel.PEN) } }
-            Tool.ERASER -> { Pill("Ganzer Strich", !prefs.eraserFine) { prefs.eraserFine = false }; Pill("Nur berührte Stelle", prefs.eraserFine) { prefs.eraserFine = true }; Sep(); listOf("Klein" to 7f, "Mittel" to 14f, "Groß" to 26f).forEach { (n, w) -> Pill(n, prefs.eraser == w) { prefs.eraser = w } } }
-            Tool.LASSO -> { Tx("Umkreise etwas oder tippe es an.", T.small, C.muted); if (Clip.sel != null) Pill("Einfügen", false, icon = I.copy) { paste() }; if (Clip.front != null) Pill("Karteikarte: Rückseite umkreisen", true, icon = I.close) { Clip.front = null } }
-            Tool.TEXT -> Tx("Tippe auf die Seite, um zu tippen. Tippe auf einen Text, um ihn zu ändern.", T.small, C.muted)
-            Tool.LASER -> listOf(0xFFFF1744, 0xFF00E676, 0xFF2979FF, 0xFFFFEA00).forEach { x -> Dot(Color(x), prefs.laser == x.toInt(), label = "Laserfarbe") { prefs.laser = x.toInt() } }
-            Tool.HAND -> Tx("Ein Finger blättert, zwei zoomen. Zwei Finger tippen macht rückgängig.", T.small, C.muted)
-        }
+        Tool.ERASER -> Box { if (wide) Flat(if (prefs.eraserFine) "Nur berührte Stelle" else "Ganzer Strich", "Radierer einstellen") { open(Panel.ERASER) } else IBtn(I.down, "Radierer einstellen", color = C.muted) { open(Panel.ERASER) }
+            Drop(panel == Panel.ERASER, done, 260.dp, 6.dp) { Column(Modifier.padding(vertical = 8.dp), Arrangement.spacedBy(10.dp)) { Pills(listOf(false, true), prefs.eraserFine, { if (it) "Nur berührte Stelle" else "Ganzer Strich" }) { prefs.eraserFine = it }; Lbl("Größe"); Pills(listOf(7f, 14f, 26f), prefs.eraser, { when (it) { 7f -> "Klein"; 14f -> "Mittel"; else -> "Groß" } }) { prefs.eraser = it } } } }
+        Tool.LASSO -> { if (Clip.sel != null) Flat("Einfügen", "Kopiertes einfügen", paste); if (Clip.front != null) Flat("Rückseite umkreisen", "Karteikarte abbrechen") { Clip.front = null } }
+        Tool.LASER -> listOf(0xFFFF1744, 0xFF00E676, 0xFF2979FF, 0xFFFFEA00).forEach { x -> Dot(Color(x), prefs.laser == x.toInt(), 22.dp, "Laserfarbe") { prefs.laser = x.toInt() } }
+        Tool.TEXT, Tool.HAND -> {}
     }
 }
-@Composable private fun Sep() = Box(Modifier.padding(horizontal = 5.dp).size(1.dp, 24.dp).background(C.line))
-@Composable private fun Width(w: Float, on: Boolean, f: () -> Unit) = Box(Modifier.size(40.dp).clip(CircleShape).background(if (on) C.accent else Color.Transparent).clickable(role = Role.RadioButton, onClick = f).semantics { contentDescription = "Strichbreite ${w.toInt()}" }, Alignment.Center) { Box(Modifier.size((3 + w * 1.7f).dp).clip(CircleShape).background(if (on) C.accentFg else C.fg)) }
-@Composable private fun FavPen(p: Pen, prefs: Prefs) { val on = prefs.tool == (if (p.kind == PenKind.HIGHLIGHTER) Tool.MARKER else Tool.PEN).name && prefs.pen.let { it.color == p.color && it.kind == p.kind && it.dash == p.dash } && (if (p.kind == PenKind.HIGHLIGHTER) prefs.markWidth else prefs.penWidth) == p.width
-    Box(Modifier.size(40.dp).clip(R12).background(if (on) C.surface2 else Color.Transparent).border(1.dp, if (on) C.accent else C.line, R12).clickable(role = Role.Button) { prefs.use(p) }.semantics { contentDescription = "Lieblingsstift ${p.kind.label}" }, Alignment.Center) { Ic(if (p.kind == PenKind.HIGHLIGHTER) I.marker else I.pen, Color(inkColor(p.color, C.dark)), 21.dp) } }
+@Composable private fun Flat(s: String, label: String, f: () -> Unit) = Box(Modifier.clip(R12).clickable(role = Role.Button, onClick = f).semantics { contentDescription = label }.heightIn(min = 44.dp).padding(horizontal = 10.dp), Alignment.Center) { Tx(s, T.small.copy(fontSize = 14.sp), C.fg, lines = 1) }
+@Composable private fun Sep() = Box(Modifier.padding(horizontal = 8.dp).size(1.dp, 24.dp).background(C.line))
 fun CoroutineScope.launchSafe(f: suspend () -> Unit) { launch { try { f() } catch (e: Exception) { App.it.hub.toast = e.message ?: "Das hat nicht geklappt." } } }
 
 @Composable private fun RecChip(stop: () -> Unit) { val t0 = remember { System.currentTimeMillis() }; var s by remember { mutableLongStateOf(0) }; LaunchedEffect(Unit) { while (true) { s = (System.currentTimeMillis() - t0) / 1000; delay(500) } }
-    Row(Modifier.clip(CircleShape).background(C.bad).clickable(role = Role.Button, onClick = stop).semantics { contentDescription = "Aufnahme beenden" }.heightIn(min = 38.dp).padding(horizontal = 12.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) { Ic(I.stop, Color(0xFF1B0A0C), 16.dp); Tx("%d:%02d".format(s / 60, s % 60), T.strong, Color(0xFF1B0A0C)) } }
+    Row(Modifier.clip(R12).background(C.bad).clickable(role = Role.Button, onClick = stop).semantics { contentDescription = "Aufnahme beenden" }.heightIn(min = 38.dp).padding(horizontal = 12.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) { Ic(I.stop, Color(0xFF1B0A0C), 16.dp); Tx("%d:%02d".format(s / 60, s % 60), T.strong, Color(0xFF1B0A0C)) } }
 @Composable private fun PlayBar() = Row(Modifier.fillMaxWidth().background(C.surface).padding(horizontal = 10.dp, vertical = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
     IBtn(if (Audio.paused) I.play else I.pause, if (Audio.paused) "Weiter" else "Pause") { Audio.toggle() }; Tx("%d:%02d".format(Audio.pos / 60000, Audio.pos / 1000 % 60), T.small, C.muted)
     Slider(Audio.pos.toFloat(), { Audio.seek(it.toInt()) }, Modifier.weight(1f), valueRange = 0f..maxOf(1f, Audio.length.toFloat()), colors = SliderDefaults.colors(thumbColor = C.accent, activeTrackColor = C.accent, inactiveTrackColor = C.surface2)); IBtn(I.close, "Wiedergabe beenden") { Audio.stopPlay() } }

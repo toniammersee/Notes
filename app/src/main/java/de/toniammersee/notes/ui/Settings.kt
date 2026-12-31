@@ -23,8 +23,8 @@ import kotlinx.coroutines.launch
 
 @Composable fun Settings(nav: Nav, wide: Boolean) {
     val p = App.it.prefs
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = if (wide) 32.dp else 18.dp, vertical = if (wide) 26.dp else 14.dp), Arrangement.spacedBy(16.dp)) { Column(Modifier.widthIn(max = 720.dp), Arrangement.spacedBy(16.dp)) {
-        Tx("Einstellungen", T.title)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = if (wide) 40.dp else 18.dp, vertical = if (wide) 26.dp else 14.dp), Arrangement.spacedBy(16.dp)) { Column(Modifier.widthIn(max = 720.dp), Arrangement.spacedBy(16.dp)) {
+        if (!wide) Tx("Einstellungen", T.title)
         Account(); UntisBox(nav)
         Sec("Schreiben") {
             Toggle("Nur der Stift schreibt", "Der Finger blättert und zoomt. Geht von selbst an, sobald du den S Pen benutzt.", p.penOnly) { p.penOnly = it; p.penSeen = true }
@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
             Toggle("Dunkles Papier", "Schwarze Tinte erscheint hell. PDFs, Export und geteilte Seiten bleiben weiß.", p.darkPaper) { p.darkPaper = it }
         }
         Sec("Suche") { Toggle("Handschrift und PDF durchsuchbar machen", when { p.ocr && Ocr.state == Ocr.State.LOADING -> "Das Sprachmodell wird geladen (etwa 20 MB)."; p.ocr && Ocr.state == Ocr.State.FAILED -> "Das Sprachmodell ließ sich nicht laden. Prüfe deine Internetverbindung."; else -> "Läuft auf dem Gerät, deine Notizen gehen dafür nicht ins Internet." }, p.ocr) { p.ocr = it; if (it) App.it.hub.index() } }
-        Sec("Aussehen") { Pills(listOf(0, 1, 2), p.theme, { listOf("Dunkel", "Hell", "Wie das Gerät")[it] }) { p.theme = it }; Spacer(Modifier.height(6.dp)); Toggle("Hamster anzeigen", "Er kommt mit Fell und Kleidung aus Upcurve.", p.hamster) { p.hamster = it } }
+        Sec("Aussehen") { Pills(listOf(0, 1, 2), p.theme, { listOf("Dunkel", "Hell", "Wie das Gerät")[it] }) { p.theme = it } }
         Data(nav)
         Tx("Notes ${BuildConfig.VERSION_NAME}", T.small, C.muted)
     } }

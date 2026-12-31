@@ -18,13 +18,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Tab(val label: String) { START("Start"), BOOKS("Hefte"), CARDS("Karteikarten"), GRADES("Noten"), SETTINGS("Einstellungen") }
+enum class Tab(val label: String) { BOOKS("Hefte"), CARDS("Karten"), GRADES("Noten"), SETTINGS("Einstellungen") }
 
 /** Wo man gerade ist, und Dinge, die jede Ansicht braucht. */
 class Nav {
-    var tab by mutableStateOf(Tab.START)
+    var tab by mutableStateOf(Tab.BOOKS)
     /** Filter in „Hefte“: Fach-Kennung, "" = alle, "*" = Favoriten, "-" = Papierkorb */
     var filter by mutableStateOf("")
+    /** Suchtext aus der Kopfzeile */
+    var query by mutableStateOf("")
     /** Offene Hefte: eins oder zwei nebeneinander */
     val open = mutableStateListOf<String>()
     var startPage = HashMap<String, String>()
@@ -33,7 +35,7 @@ class Nav {
     var homework by mutableStateOf<String?>(null)
 
     fun openBook(id: String, page: String? = null) { if (page != null) startPage[id] = page; open.clear(); open += id }
-    fun show(f: String) { filter = f; tab = Tab.BOOKS }
+    fun show(f: String) { filter = f; query = ""; tab = Tab.BOOKS }
 
     /** Längere Arbeit im Hintergrund; Fehler erscheinen als Meldung. */
     fun <X> work(label: String, f: suspend () -> X, done: (X) -> Unit = {}) {
